@@ -122,7 +122,7 @@
                             />
                             <button
                                 type="button"
-                                onclick="togglePasswordVisibility('login-password', 'eye-icon-login')"
+                                data-toggle-password="login-password"
                                 class="btn btn-ghost btn-xs btn-circle absolute right-2 top-1/2 -translate-y-1/2 opacity-70 hover:opacity-100 text-base-content"
                                 aria-label="Toggle password visibility"
                             >
@@ -207,7 +207,7 @@
                             />
                             <button
                                 type="button"
-                                onclick="togglePasswordVisibility('register-password', 'eye-icon-register')"
+                                data-toggle-password="register-password"
                                 class="btn btn-ghost btn-xs btn-circle absolute right-2 top-1/2 -translate-y-1/2 opacity-70 hover:opacity-100 text-base-content"
                                 aria-label="Toggle password visibility"
                             >
@@ -293,7 +293,7 @@
                     <% providers.forEach(function(provider) { %>
                     <button
                         type="button"
-                        onclick="startOAuthLogin('<%= provider.name %>')"
+                        data-oauth-provider="<%= provider.name %>"
                         class="btn bg-base-100 border border-base-content/30 hover:bg-base-100 hover:border-secondary hover:text-secondary text-base-content font-medium gap-2 transition-all duration-200 shadow-sm"
                         aria-label="Continue with <%= provider.displayName %>"
                     >
@@ -340,94 +340,5 @@
     </div>
 </section>
 
-<script>
-    function togglePasswordVisibility(inputId, iconId) {
-        const input = document.getElementById(inputId);
-        if (!input) return;
-        input.type = input.type === 'password' ? 'text' : 'password';
-    }
-
-    function showOAuthError(msg) {
-        const alertEl = document.getElementById('oauth-error-alert');
-        const textEl = document.getElementById('oauth-error-text');
-        if (alertEl && textEl) {
-            textEl.textContent = msg;
-            alertEl.classList.remove('hidden');
-        }
-    }
-
-    async function startOAuthLogin(providerName) {
-        try {
-            const res = await fetch('/api/collections/users/auth-methods');
-            if (!res.ok) {
-                showOAuthError('Unable to fetch authentication methods.');
-                return;
-            }
-            const methods = await res.json();
-            const providers = (methods.oauth2 && methods.oauth2.providers) || methods.authProviders || [];
-            const provider = providers.find((p) => p.name === providerName);
-            if (!provider) {
-                showOAuthError(`${providerName.charAt(0).toUpperCase() + providerName.slice(1)} OAuth2 is not enabled in PocketBase settings yet.`);
-                return;
-            }
-
-            try {
-                sessionStorage.setItem('pb_oauth_provider', JSON.stringify(provider));
-            } catch (_) {}
-
-            const redirectUrl = `${window.location.origin}/login`;
-            window.location.href = provider.authUrl + encodeURIComponent(redirectUrl);
-        } catch (err) {
-            showOAuthError('Could not start OAuth sign-in. Please try again.');
-        }
-    }
-
-    // Complete OAuth2 redirect callback if `code` and `state` are present in query params
-    (async function handleOAuthCallback() {
-        const urlParams = new URLSearchParams(window.location.search);
-        const code = urlParams.get('code');
-        const state = urlParams.get('state');
-        if (!code || !state) return;
-
-        try {
-            const rawProvider = sessionStorage.getItem('pb_oauth_provider');
-            if (!rawProvider) return;
-            const provider = JSON.parse(rawProvider);
-            if (!provider || provider.state !== state) {
-                showOAuthError('OAuth state mismatch. Please try signing in again.');
-                return;
-            }
-
-            const redirectUrl = `${window.location.origin}/login`;
-            const authRes = await fetch('/api/collections/users/auth-with-oauth2', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    provider: provider.name,
-                    code,
-                    codeVerifier: provider.codeVerifier,
-                    redirectUrl
-                })
-            });
-
-            if (!authRes.ok) {
-                showOAuthError('Failed to exchange OAuth2 authorization code.');
-                return;
-            }
-
-            const authData = await authRes.json();
-            if (authData && authData.token) {
-                sessionStorage.removeItem('pb_oauth_provider');
-                const tokenInput = document.getElementById('oauth-token-input');
-                const form = document.getElementById('oauth-token-form');
-                if (tokenInput && form) {
-                    tokenInput.value = authData.token;
-                    form.submit();
-                }
-            }
-        } catch (_) {
-            showOAuthError('An error occurred while completing OAuth2 sign-in.');
-        }
-    })();
-</script>
+<script src="/js/islands/login.js"></script>
 <% } %>

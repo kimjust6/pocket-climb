@@ -45,6 +45,22 @@
         syncThemeIcons();
     });
 
+    // Delegated UI handlers (CSP-safe replacement for inline onclick attributes)
+    document.addEventListener('click', function (e) {
+        var target = e.target;
+        if (!target || !target.closest) return;
+
+        if (target.closest('#theme-toggle-btn')) {
+            window.toggleTheme();
+            return;
+        }
+
+        if (target.closest('[data-close-drawer]')) {
+            var drawer = document.getElementById('my-drawer-3');
+            if (drawer) drawer.checked = false;
+        }
+    });
+
     // 3. Register Service Worker for local caching and offline support
     if ('serviceWorker' in navigator) {
         window.addEventListener('load', function () {
