@@ -1045,6 +1045,8 @@ function formatLatestPhotoItem(mediaRec, climbRec = null, areaRec = null) {
         id: formatted.id,
         url: formatted.url,
         fallbackUrl: formatted.fallbackUrl,
+        originalUrl: formatted.originalUrl,
+        imgurUrl: formatted.imgurUrl || "",
         width: formatted.width,
         height: formatted.height,
         username: formatted.username,

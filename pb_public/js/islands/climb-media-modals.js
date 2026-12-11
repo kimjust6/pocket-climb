@@ -15,6 +15,7 @@
     const lightboxPrev = document.getElementById('lightbox-prev-btn');
     const lightboxNext = document.getElementById('lightbox-next-btn');
     const lightboxOriginal = document.getElementById('lightbox-open-original');
+    const lightboxImgur = document.getElementById('lightbox-open-imgur');
     const lightboxDeleteBtn = document.getElementById('lightbox-delete-btn');
     const lightboxCloseBtn = document.getElementById('lightbox-close-btn');
 
@@ -124,7 +125,16 @@
         } else {
             lightboxImg.onerror = null;
         }
-        lightboxOriginal.href = photo.originalUrl || photo.fallbackUrl || photo.url;
+        const imgurUrl = photo.imgurUrl || (/^https?:\/\/i\.imgur\.com\//i.test(photo.url || '') ? photo.url : '');
+        const origUrl = photo.originalUrl || photo.fallbackUrl || photo.url || '';
+        if (lightboxOriginal) {
+            lightboxOriginal.href = origUrl || '#';
+            lightboxOriginal.classList.toggle('hidden', !origUrl || (Boolean(imgurUrl) && origUrl === imgurUrl));
+        }
+        if (lightboxImgur) {
+            lightboxImgur.href = imgurUrl || '#';
+            lightboxImgur.classList.toggle('hidden', !imgurUrl);
+        }
         lightboxCounter.textContent = (activeLightboxIndex + 1) + ' / ' + list.length;
 
         const hasMultiple = list.length > 1;

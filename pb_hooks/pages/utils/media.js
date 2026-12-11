@@ -148,11 +148,14 @@ function formatClimbMediaItem(record, currentUserId = '') {
     const createdRaw = getStr('created');
     const ownerId = getStr('user');
 
+    const imgurUrl = isValidImgurDirectUrl(url) ? url : '';
+
     return {
         id: record.id,
         url,
         fallbackUrl,
         originalUrl: fallbackUrl,
+        imgurUrl,
         width: getIntVal('width'),
         height: getIntVal('height'),
         format: getStr('format'),

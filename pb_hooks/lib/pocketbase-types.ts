@@ -15,7 +15,6 @@ export const Collections = {
 	Areas: "areas",
 	ClimbMedia: "climb_media",
 	Climbs: "climbs",
-	Huggies: "huggies",
 	Organizations: "organizations",
 	Pitches: "pitches",
 	Ticks: "ticks",
@@ -29,6 +28,7 @@ export type IsoAutoDateString = string & { readonly autodate: unique symbol }
 export type RecordIdString = string
 export type FileNameString = string & { readonly filename: unique symbol }
 export type HTMLString = string
+
 export type GeoPoint = {
 	lon: number
 	lat: number
@@ -114,16 +114,7 @@ export type AdminSettingsRecord = {
 	value?: string
 }
 
-export type AreasRecord<
-	Taggregate = unknown,
-	Tancestors = unknown,
-	TauthorMetadata = unknown,
-	Tbbox = unknown,
-	Tcontent = unknown,
-	Tmetadata = unknown,
-	TpathTokens = unknown,
-	Tpolygon = unknown
-> = {
+export type AreasRecord<Taggregate = unknown, Tancestors = unknown, TauthorMetadata = unknown, Tbbox = unknown, Tcontent = unknown, Tmetadata = unknown, TpathTokens = unknown, Tpolygon = unknown> = {
 	aggregate?: null | Taggregate
 	ancestors?: null | Tancestors
 	areaLocation?: string
@@ -158,19 +149,28 @@ export type AreasRecord<
 	updatedByUser?: string
 }
 
-export const ClimbDisciplinesOptions = {
-	"trad": "trad",
-	"sport": "sport",
-	"bouldering": "bouldering",
-	"deepwatersolo": "deepwatersolo",
-	"alpine": "alpine",
-	"snow": "snow",
-	"ice": "ice",
-	"mixed": "mixed",
-	"aid": "aid",
-	"tr": "tr",
-} as const
-export type ClimbDisciplinesOptions = typeof ClimbDisciplinesOptions[keyof typeof ClimbDisciplinesOptions]
+export type ClimbMediaRecord<TentityTags = unknown, TuserProfile = unknown> = {
+	area?: RecordIdString
+	climb?: RecordIdString
+	created: IsoAutoDateString
+	entityTags?: null | TentityTags
+	file?: FileNameString
+	format?: string
+	height?: number
+	id: string
+	isDeleted?: boolean
+	mediaUrl: string
+	openbetaId?: string
+	originalUrl?: string
+	size?: number
+	updated: IsoAutoDateString
+	uploadTime?: IsoDateString
+	user?: RecordIdString
+	userProfile?: null | TuserProfile
+	userUuid?: string
+	username?: string
+	width?: number
+}
 
 export const ClimbsSafetyOptions = {
 	"UNSPECIFIED": "UNSPECIFIED",
@@ -183,15 +183,20 @@ export const ClimbsSafetyOptions = {
 } as const
 export type ClimbsSafetyOptions = typeof ClimbsSafetyOptions[keyof typeof ClimbsSafetyOptions]
 
-export type ClimbsRecord<
-	Tancestors = unknown,
-	TauthorMetadata = unknown,
-	Tcontent = unknown,
-	Tgrades = unknown,
-	Tmetadata = unknown,
-	TpathTokens = unknown,
-	Ttype = unknown
-> = {
+export const ClimbsDisciplinesOptions = {
+	"trad": "trad",
+	"sport": "sport",
+	"bouldering": "bouldering",
+	"deepwatersolo": "deepwatersolo",
+	"alpine": "alpine",
+	"snow": "snow",
+	"ice": "ice",
+	"mixed": "mixed",
+	"aid": "aid",
+	"tr": "tr",
+} as const
+export type ClimbsDisciplinesOptions = typeof ClimbsDisciplinesOptions[keyof typeof ClimbsDisciplinesOptions]
+export type ClimbsRecord<Tancestors = unknown, TauthorMetadata = unknown, Tcontent = unknown, Tgrades = unknown, Tmetadata = unknown, TpathTokens = unknown, Ttype = unknown> = {
 	ancestors?: null | Tancestors
 	area?: RecordIdString
 	areaUuid?: string
@@ -202,7 +207,7 @@ export type ClimbsRecord<
 	created: IsoAutoDateString
 	createdByUser?: string
 	description?: string
-	disciplines?: ClimbDisciplinesOptions[]
+	disciplines?: ClimbsDisciplinesOptions[]
 	fa?: string
 	gradeBrazilianCrux?: string
 	gradeContext?: string
@@ -243,12 +248,48 @@ export type ClimbsRecord<
 	updatedByUser?: string
 }
 
+export type OrganizationsRecord<TassociatedAreaIds = unknown, TauthorMetadata = unknown, Tcontent = unknown, TexcludedAreaIds = unknown> = {
+	areas?: RecordIdString[]
+	associatedAreaIds?: null | TassociatedAreaIds
+	authorMetadata?: null | TauthorMetadata
+	content?: null | Tcontent
+	created: IsoAutoDateString
+	description?: string
+	displayName: string
+	donationLink?: string
+	email?: string
+	excludedAreaIds?: null | TexcludedAreaIds
+	facebookLink?: string
+	hardwareReportLink?: string
+	id: string
+	instagramLink?: string
+	isDeleted?: boolean
+	openbetaId?: string
+	orgId: string
+	orgType?: string
+	updated: IsoAutoDateString
+	website?: string
+}
+
+export const PitchesDisciplinesOptions = {
+	"trad": "trad",
+	"sport": "sport",
+	"bouldering": "bouldering",
+	"deepwatersolo": "deepwatersolo",
+	"alpine": "alpine",
+	"snow": "snow",
+	"ice": "ice",
+	"mixed": "mixed",
+	"aid": "aid",
+	"tr": "tr",
+} as const
+export type PitchesDisciplinesOptions = typeof PitchesDisciplinesOptions[keyof typeof PitchesDisciplinesOptions]
 export type PitchesRecord<Tgrades = unknown, Ttype = unknown> = {
 	boltsCount?: number
 	climb: RecordIdString
 	created: IsoAutoDateString
 	description?: string
-	disciplines?: ClimbDisciplinesOptions[]
+	disciplines?: PitchesDisciplinesOptions[]
 	gradeBrazilianCrux?: string
 	gradeEwbank?: string
 	gradeFont?: string
@@ -296,7 +337,6 @@ export const TicksSourceOptions = {
 	"Local": "Local",
 } as const
 export type TicksSourceOptions = typeof TicksSourceOptions[keyof typeof TicksSourceOptions]
-
 export type TicksRecord<TuserProfile = unknown> = {
 	attemptType?: TicksAttemptTypeOptions
 	climb?: RecordIdString
@@ -315,66 +355,6 @@ export type TicksRecord<TuserProfile = unknown> = {
 	updated: IsoAutoDateString
 	user?: RecordIdString
 	userProfile?: null | TuserProfile
-}
-
-export type OrganizationsRecord<
-	TassociatedAreaIds = unknown,
-	TauthorMetadata = unknown,
-	Tcontent = unknown,
-	TexcludedAreaIds = unknown
-> = {
-	areas?: RecordIdString[]
-	associatedAreaIds?: null | TassociatedAreaIds
-	authorMetadata?: null | TauthorMetadata
-	content?: null | Tcontent
-	created: IsoAutoDateString
-	description?: string
-	displayName: string
-	donationLink?: string
-	email?: string
-	excludedAreaIds?: null | TexcludedAreaIds
-	facebookLink?: string
-	hardwareReportLink?: string
-	id: string
-	instagramLink?: string
-	isDeleted?: boolean
-	openbetaId?: string
-	orgId: string
-	orgType?: string
-	updated: IsoAutoDateString
-	website?: string
-}
-
-export type ClimbMediaRecord<TentityTags = unknown, TuserProfile = unknown> = {
-	area?: RecordIdString
-	climb?: RecordIdString
-	created: IsoAutoDateString
-	entityTags?: null | TentityTags
-	file?: FileNameString
-	format?: string
-	height?: number
-	id: string
-	isDeleted?: boolean
-	mediaUrl: string
-	openbetaId?: string
-	size?: number
-	uploadTime?: IsoDateString
-	updated: IsoAutoDateString
-	user?: RecordIdString
-	userProfile?: null | TuserProfile
-	userUuid?: string
-	username?: string
-	width?: number
-}
-
-export type HuggiesRecord = {
-	created: IsoAutoDateString
-	description?: string
-	hugOwer?: RecordIdString
-	hugReceiver?: RecordIdString
-	id: string
-	numberOfHugs?: number
-	updated: IsoAutoDateString
 }
 
 export type UsersRecord = {
@@ -397,36 +377,10 @@ export type MfasResponse<Texpand = unknown> = Required<MfasRecord> & BaseSystemF
 export type OtpsResponse<Texpand = unknown> = Required<OtpsRecord> & BaseSystemFields<Texpand>
 export type SuperusersResponse<Texpand = unknown> = Required<SuperusersRecord> & AuthSystemFields<Texpand>
 export type AdminSettingsResponse<Texpand = unknown> = Required<AdminSettingsRecord> & BaseSystemFields<Texpand>
-export type AreasResponse<
-	Taggregate = unknown,
-	Tancestors = unknown,
-	TauthorMetadata = unknown,
-	Tbbox = unknown,
-	Tcontent = unknown,
-	Tmetadata = unknown,
-	TpathTokens = unknown,
-	Tpolygon = unknown,
-	Texpand = unknown
-> = Required<AreasRecord<Taggregate, Tancestors, TauthorMetadata, Tbbox, Tcontent, Tmetadata, TpathTokens, Tpolygon>> & BaseSystemFields<Texpand>
+export type AreasResponse<Taggregate = unknown, Tancestors = unknown, TauthorMetadata = unknown, Tbbox = unknown, Tcontent = unknown, Tmetadata = unknown, TpathTokens = unknown, Tpolygon = unknown, Texpand = unknown> = Required<AreasRecord<Taggregate, Tancestors, TauthorMetadata, Tbbox, Tcontent, Tmetadata, TpathTokens, Tpolygon>> & BaseSystemFields<Texpand>
 export type ClimbMediaResponse<TentityTags = unknown, TuserProfile = unknown, Texpand = unknown> = Required<ClimbMediaRecord<TentityTags, TuserProfile>> & BaseSystemFields<Texpand>
-export type ClimbsResponse<
-	Tancestors = unknown,
-	TauthorMetadata = unknown,
-	Tcontent = unknown,
-	Tgrades = unknown,
-	Tmetadata = unknown,
-	TpathTokens = unknown,
-	Ttype = unknown,
-	Texpand = unknown
-> = Required<ClimbsRecord<Tancestors, TauthorMetadata, Tcontent, Tgrades, Tmetadata, TpathTokens, Ttype>> & BaseSystemFields<Texpand>
-export type HuggiesResponse<Texpand = unknown> = Required<HuggiesRecord> & BaseSystemFields<Texpand>
-export type OrganizationsResponse<
-	TassociatedAreaIds = unknown,
-	TauthorMetadata = unknown,
-	Tcontent = unknown,
-	TexcludedAreaIds = unknown,
-	Texpand = unknown
-> = Required<OrganizationsRecord<TassociatedAreaIds, TauthorMetadata, Tcontent, TexcludedAreaIds>> & BaseSystemFields<Texpand>
+export type ClimbsResponse<Tancestors = unknown, TauthorMetadata = unknown, Tcontent = unknown, Tgrades = unknown, Tmetadata = unknown, TpathTokens = unknown, Ttype = unknown, Texpand = unknown> = Required<ClimbsRecord<Tancestors, TauthorMetadata, Tcontent, Tgrades, Tmetadata, TpathTokens, Ttype>> & BaseSystemFields<Texpand>
+export type OrganizationsResponse<TassociatedAreaIds = unknown, TauthorMetadata = unknown, Tcontent = unknown, TexcludedAreaIds = unknown, Texpand = unknown> = Required<OrganizationsRecord<TassociatedAreaIds, TauthorMetadata, Tcontent, TexcludedAreaIds>> & BaseSystemFields<Texpand>
 export type PitchesResponse<Tgrades = unknown, Ttype = unknown, Texpand = unknown> = Required<PitchesRecord<Tgrades, Ttype>> & BaseSystemFields<Texpand>
 export type TicksResponse<TuserProfile = unknown, Texpand = unknown> = Required<TicksRecord<TuserProfile>> & BaseSystemFields<Texpand>
 export type UsersResponse<Texpand = unknown> = Required<UsersRecord> & AuthSystemFields<Texpand>
@@ -443,7 +397,6 @@ export type CollectionRecords = {
 	areas: AreasRecord
 	climb_media: ClimbMediaRecord
 	climbs: ClimbsRecord
-	huggies: HuggiesRecord
 	organizations: OrganizationsRecord
 	pitches: PitchesRecord
 	ticks: TicksRecord
@@ -460,7 +413,6 @@ export type CollectionResponses = {
 	areas: AreasResponse
 	climb_media: ClimbMediaResponse
 	climbs: ClimbsResponse
-	huggies: HuggiesResponse
 	organizations: OrganizationsResponse
 	pitches: PitchesResponse
 	ticks: TicksResponse

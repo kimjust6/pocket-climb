@@ -148,6 +148,8 @@ test('formatLatestPhotoItem resolves media URLs, climb/area links, grades, and l
     const climbPhoto = formatLatestPhotoItem(mediaRec, climbRec, areaRec);
     assert.equal(climbPhoto.id, 'med1');
     assert.equal(climbPhoto.url, 'https://media.openbeta.io/u/abc/photo.png');
+    assert.equal(climbPhoto.imgurUrl, '');
+    assert.equal(climbPhoto.originalUrl, 'https://media.openbeta.io/u/abc/photo.png');
     assert.equal(climbPhoto.title, 'The Bear');
     assert.equal(climbPhoto.grade, '5.12d');
     assert.equal(climbPhoto.targetUrl, '/climb/the-bear/clm1');
@@ -160,6 +162,7 @@ test('formatLatestPhotoItem resolves media URLs, climb/area links, grades, and l
     });
     const areaOnlyPhoto = formatLatestPhotoItem(areaOnlyRec, null, areaRec);
     assert.equal(areaOnlyPhoto.url, 'https://i.imgur.com/abc1234.jpg');
+    assert.equal(areaOnlyPhoto.imgurUrl, 'https://i.imgur.com/abc1234.jpg');
     assert.equal(areaOnlyPhoto.title, 'Main Wall');
     assert.equal(areaOnlyPhoto.grade, '');
     assert.equal(areaOnlyPhoto.targetUrl, '/area/main-wall/are1');
@@ -171,7 +174,9 @@ test('formatLatestPhotoItem resolves media URLs, climb/area links, grades, and l
     });
     const swappedPhoto = formatLatestPhotoItem(swappedRec, climbRec, areaRec);
     assert.equal(swappedPhoto.url, 'https://i.imgur.com/xyz9876.jpg');
+    assert.equal(swappedPhoto.imgurUrl, 'https://i.imgur.com/xyz9876.jpg');
     assert.equal(swappedPhoto.fallbackUrl, 'https://media.openbeta.io/u/abc/openbeta.png');
+    assert.equal(swappedPhoto.originalUrl, 'https://media.openbeta.io/u/abc/openbeta.png');
 });
 
 test('getLatestSyncedMedia prioritizes Imgur records and falls back to OpenBeta records', () => {
