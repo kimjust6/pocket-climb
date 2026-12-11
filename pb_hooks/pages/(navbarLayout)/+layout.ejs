@@ -109,42 +109,10 @@
         <script type="application/ld+json">
 <%- JSON.stringify(jsonLd, null, 2) %>
         </script>
-        <!-- Speculation Rules API for instant navigation prerendering & prefetching -->
-        <script type="speculationrules">
-        {
-            "prerender": [
-                {
-                    "where": {
-                        "and": [
-                            { "href_matches": "/*" },
-                            { "not": { "href_matches": "/api/*" } },
-                            { "not": { "href_matches": "/login*" } },
-                            { "not": { "href_matches": "/logout*" } },
-                            { "not": { "href_matches": "/signup*" } },
-                            { "not": { "selector_matches": "[rel~=nofollow]" } }
-                        ]
-                    },
-                    "eagerness": "moderate"
-                }
-            ],
-            "prefetch": [
-                {
-                    "where": {
-                        "and": [
-                            { "href_matches": "/*" },
-                            { "not": { "href_matches": "/api/*" } },
-                            { "not": { "href_matches": "/logout*" } }
-                        ]
-                    },
-                    "eagerness": "conservative"
-                }
-            ]
-        }
-        </script>
         <!-- Vue 3 & Vue Router (No-Build Mode - Local) -->
         <script src="/js/vue.global.prod.js"></script>
         <script src="/js/vue-router.global.prod.js"></script>
-        <script src="/js/app-router.js?v=2"></script>
+        <script src="/js/app-router.js"></script>
         <!-- Google tag (gtag.js) -->
         <script
             async

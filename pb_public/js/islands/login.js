@@ -31,6 +31,12 @@
 
             try {
                 sessionStorage.setItem('pb_oauth_provider', JSON.stringify(provider));
+                const redirectParam = new URLSearchParams(window.location.search).get('redirect');
+                if (redirectParam) {
+                    sessionStorage.setItem('pb_oauth_redirect', redirectParam);
+                } else {
+                    sessionStorage.removeItem('pb_oauth_redirect');
+                }
             } catch (_) {}
 
             const redirectUrl = `${window.location.origin}/login`;
@@ -88,9 +94,15 @@
             const authData = await authRes.json();
             if (authData && authData.token) {
                 sessionStorage.removeItem('pb_oauth_provider');
+                const savedRedirect = sessionStorage.getItem('pb_oauth_redirect');
+                sessionStorage.removeItem('pb_oauth_redirect');
                 const tokenInput = document.getElementById('oauth-token-input');
                 const form = document.getElementById('oauth-token-form');
                 if (tokenInput && form) {
+                    if (savedRedirect) {
+                        const redirectInput = form.querySelector('input[name="redirect"]');
+                        if (redirectInput) redirectInput.value = savedRedirect;
+                    }
                     tokenInput.value = authData.token;
                     form.submit();
                 }

@@ -1,5 +1,5 @@
 (function () {
-    const { createApp, ref, computed, onMounted } = Vue;
+    const { createApp, ref, computed, onMounted, onUnmounted } = Vue;
 
     let rawData = {};
     try {
@@ -50,7 +50,7 @@
             }
             const searchQuery = ref(initialQuery);
 
-            function updateUrl() {
+            function updateUrl(replace = false) {
                 const queryObj = {};
                 if (countryFilter.value && countryFilter.value !== 'ALL') {
                     queryObj.country = countryFilter.value;
@@ -64,13 +64,22 @@
                 const newUrl = qs ? `/?${qs}` : '/';
 
                 try {
-                    window.history.pushState({ country: countryFilter.value, query: q }, '', newUrl);
+                    const state = { country: countryFilter.value, query: q };
+                    if (replace) {
+                        window.history.replaceState(state, '', newUrl);
+                    } else {
+                        window.history.pushState(state, '', newUrl);
+                    }
                 } catch (_) {}
             }
 
             async function fetchSearchResults(query, country) {
                 const q = (query || '').trim();
                 if (!q) {
+                    if (currentSearchAbort) {
+                        currentSearchAbort.abort();
+                        currentSearchAbort = null;
+                    }
                     matchingCrags.value = [];
                     matchingClimbs.value = [];
                     isSearching.value = false;
@@ -80,15 +89,16 @@
                 if (currentSearchAbort) {
                     currentSearchAbort.abort();
                 }
-                currentSearchAbort = new AbortController();
+                const controller = new AbortController();
+                currentSearchAbort = controller;
 
                 isSearching.value = true;
                 try {
                     const c = (country || 'ALL').toUpperCase();
                     const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&country=${encodeURIComponent(c)}`, {
-                        signal: currentSearchAbort.signal
+                        signal: controller.signal
                     });
-                    if (res.ok) {
+                    if (res.ok && currentSearchAbort === controller) {
                         const data = await res.json();
                         matchingCrags.value = data.crags || [];
                         matchingClimbs.value = data.climbs || [];
@@ -98,15 +108,23 @@
                         console.warn('Search request failed:', err);
                     }
                 } finally {
-                    isSearching.value = false;
+                    if (currentSearchAbort === controller) {
+                        isSearching.value = false;
+                        currentSearchAbort = null;
+                    }
                 }
             }
 
             function onSearchInput() {
                 clearTimeout(searchDebounceTimer);
-                updateUrl();
+                updateUrl(true);
                 const q = (searchQuery.value || '').trim();
                 if (!q) {
+                    if (currentSearchAbort) {
+                        currentSearchAbort.abort();
+                        currentSearchAbort = null;
+                    }
+                    isSearching.value = false;
                     matchingCrags.value = [];
                     matchingClimbs.value = [];
                     return;
@@ -157,7 +175,7 @@
             }
 
             // Listen to browser Back/Forward navigation
-            window.addEventListener('popstate', () => {
+            function handlePopState() {
                 try {
                     const params = new URLSearchParams(window.location.search);
                     const c = params.get('country') || 'ALL';
@@ -167,11 +185,16 @@
                     if (q.trim()) {
                         fetchSearchResults(q, c);
                     } else {
+                        if (currentSearchAbort) {
+                            currentSearchAbort.abort();
+                            currentSearchAbort = null;
+                        }
+                        isSearching.value = false;
                         matchingCrags.value = [];
                         matchingClimbs.value = [];
                     }
                 } catch (_) {}
-            });
+            }
 
             // Filtered international countries for the bottom component
             const displayedInternational = computed(() => {
@@ -278,8 +301,18 @@
             });
 
             onMounted(() => {
+                window.addEventListener('popstate', handlePopState);
                 if (initialQuery.trim() && matchingCrags.value.length === 0 && matchingClimbs.value.length === 0) {
                     fetchSearchResults(initialQuery, countryFilter.value);
+                }
+            });
+
+            onUnmounted(() => {
+                window.removeEventListener('popstate', handlePopState);
+                clearTimeout(searchDebounceTimer);
+                if (currentSearchAbort) {
+                    currentSearchAbort.abort();
+                    currentSearchAbort = null;
                 }
             });
 
