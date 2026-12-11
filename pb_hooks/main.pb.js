@@ -293,6 +293,26 @@ function handleUnifiedSyncRequest(e) {
         const userAgent = String(e.request?.headers?.get("User-Agent") || "");
         const triggeredBy = userAgent.toLowerCase().includes("cron") ? "cron" : "api";
 
+        const areasProcessed = climbsStats.areasProcessed || 0;
+        const climbsUpdated = climbsStats.climbsUpdated || 0;
+        const pitchesUpdated = climbsStats.pitchesUpdated || 0;
+        const mediaUploaded = mediaStats?.uploaded || 0;
+        const mediaRemaining = mediaStats?.remaining || 0;
+        const requestsMade = climbsStats.requestsMade || 0;
+        const failedBatches = Array.isArray(climbsStats.failedBatches) ? climbsStats.failedBatches : [];
+        const failedBatchesCount = failedBatches.length;
+        const failedAreasCount = failedBatches.reduce((sum, batch) => sum + (Number(batch?.count) || 0), 0);
+        const mediaErrors = Array.isArray(mediaStats?.errors) ? mediaStats.errors : [];
+        const mediaError = mediaStats?.error ? String(mediaStats.error?.message || mediaStats.error) : null;
+        const areasRemaining = typeof climbsStats.totalAreas === "number"
+            ? (climbsStats.hasMore && climbsStats.nextOffset !== null && climbsStats.nextOffset !== undefined
+                ? Math.max(0, climbsStats.totalAreas - climbsStats.nextOffset)
+                : 0)
+            : null;
+        const itemsSynced = areasProcessed + climbsUpdated + pitchesUpdated + mediaUploaded;
+        const itemsNotSynced = (areasRemaining || 0) + mediaRemaining;
+        const itemsFailed = failedAreasCount + mediaErrors.length;
+
         const syncLog = createSyncLogRecord({
             status: syncStatus,
             syncType: "unified",
@@ -300,12 +320,12 @@ function handleUnifiedSyncRequest(e) {
             durationSeconds,
             startedAt,
             completedAt,
-            areasProcessed: climbsStats.areasProcessed || 0,
-            climbsUpdated: climbsStats.climbsUpdated || 0,
-            pitchesUpdated: climbsStats.pitchesUpdated || 0,
-            mediaUploaded: mediaStats?.uploaded || 0,
-            mediaRemaining: mediaStats?.remaining || 0,
-            requestsMade: climbsStats.requestsMade || 0,
+            areasProcessed,
+            climbsUpdated,
+            pitchesUpdated,
+            mediaUploaded,
+            mediaRemaining,
+            requestsMade,
             errorMessage,
             details: {
                 climbs: climbsStats,
@@ -314,15 +334,56 @@ function handleUnifiedSyncRequest(e) {
             triggeredBy,
         });
 
-        const httpStatus = climbsStats.status === "error" ? 500 : (climbsStats.status === "partial_success" ? 206 : 200);
+        const httpStatus = syncStatus === "error" ? 500 : (syncStatus === "partial_success" ? 206 : 200);
 
         return e.json(httpStatus, {
-            ok: climbsStats.status !== "error",
-            status: climbsStats.status,
+            ok: syncStatus !== "error",
+            status: syncStatus,
             message: climbsStats.message,
+            mode,
+            dryRun,
+            triggeredBy,
+            startedAt,
+            completedAt,
             timestamp: completedAt,
             durationSeconds,
             syncLogId: syncLog?.id || null,
+            itemsSynced,
+            itemsNotSynced,
+            itemsFailed,
+            summary: {
+                itemsSynced,
+                itemsNotSynced,
+                itemsFailed,
+                areasProcessed,
+                totalAreas: climbsStats.totalAreas ?? null,
+                areasRemaining,
+                climbsUpdated,
+                pitchesUpdated,
+                mediaUploaded,
+                mediaRemaining,
+                requestsMade,
+                failedBatchesCount,
+                hasMore: Boolean(climbsStats.hasMore),
+                nextOffset: climbsStats.nextOffset ?? null,
+            },
+            notSynced: {
+                count: itemsNotSynced,
+                areasRemaining,
+                mediaRemaining,
+                hasMore: Boolean(climbsStats.hasMore),
+                nextOffset: climbsStats.nextOffset ?? null,
+            },
+            failed: {
+                count: itemsFailed,
+                areasCount: failedAreasCount,
+                batchesCount: failedBatchesCount,
+                batches: failedBatches,
+                mediaCount: mediaErrors.length,
+                mediaErrors,
+                mediaError,
+            },
+            errorMessage: errorMessage || null,
             climbs: climbsStats,
             media: mediaStats,
         });
