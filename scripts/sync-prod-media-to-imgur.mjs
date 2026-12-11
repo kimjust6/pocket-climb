@@ -65,6 +65,35 @@ function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+function parseRateLimitHeaders(headers) {
+    const postLimit = headers.get('x-post-rate-limit-limit')
+    const postRemaining = headers.get('x-post-rate-limit-remaining')
+    const postResetSec = parseInt(headers.get('x-post-rate-limit-reset') || '', 10)
+    const userRemaining = headers.get('x-ratelimit-userremaining')
+    const userResetSec = parseInt(headers.get('x-ratelimit-userreset') || '', 10)
+
+    const remaining = postRemaining !== null ? postRemaining : userRemaining
+    const limit = postLimit !== null ? postLimit : headers.get('x-ratelimit-userlimit')
+    const resetSec = Number.isFinite(postResetSec) ? postResetSec : (Number.isFinite(userResetSec) ? userResetSec : null)
+
+    if (remaining === null && resetSec === null) return null
+    return { limit, remaining, resetSec }
+}
+
+function formatRateLimit(rateLimit) {
+    if (!rateLimit) return ''
+    const parts = []
+    if (rateLimit.remaining !== null) {
+        parts.push(rateLimit.limit ? `quota: ${rateLimit.remaining}/${rateLimit.limit}` : `quota remaining: ${rateLimit.remaining}`)
+    }
+    if (rateLimit.resetSec !== null) {
+        const mins = Math.ceil(rateLimit.resetSec / 60)
+        const resetAt = new Date(Date.now() + rateLimit.resetSec * 1000).toLocaleTimeString()
+        parts.push(`resets in ${mins}m (${resetAt})`)
+    }
+    return parts.join(', ')
+}
+
 async function uploadToImgur(payload, clientId) {
     const body = new URLSearchParams(payload)
     const res = await fetch(IMGUR_UPLOAD_ENDPOINT, {
@@ -76,14 +105,15 @@ async function uploadToImgur(payload, clientId) {
         body,
     })
 
+    const rateLimit = parseRateLimitHeaders(res.headers)
     const json = await res.json().catch(() => null)
     const link = normalizeImgurUrl(json?.data?.link || '')
     if (res.ok && link) {
-        return { ok: true, link }
+        return { ok: true, link, rateLimit }
     }
 
     const errMsg = json?.data?.error?.message || json?.data?.error || `HTTP ${res.status}`
-    return { ok: false, status: res.status, error: String(errMsg) }
+    return { ok: false, status: res.status, error: String(errMsg), rateLimit }
 }
 
 async function uploadImageUrlToImgur(imageUrl, clientId) {
@@ -184,18 +214,25 @@ async function main() {
         }
 
         const res = await uploadImageUrlToImgur(sourceUrl, clientId)
+        const rlText = formatRateLimit(res.rateLimit)
         if (res.ok) {
-            await pb.collection('climb_media').update(rec.id, {
-                mediaUrl: res.link,
-                originalUrl: rec.originalUrl || sourceUrl,
-            })
-            uploaded++
-            console.log(`[${i + 1}/${records.length}] (${stepPct}%) ${rec.id} -> ${res.link}`)
+            try {
+                await pb.collection('climb_media').update(rec.id, {
+                    mediaUrl: res.link,
+                    originalUrl: rec.originalUrl || sourceUrl,
+                })
+                uploaded++
+                console.log(`[${i + 1}/${records.length}] (${stepPct}%) ${rec.id} -> ${res.link}${rlText ? ` (${rlText})` : ''}`)
+            } catch (updateErr) {
+                failed++
+                const details = updateErr?.response ? JSON.stringify(updateErr.response) : (updateErr?.message || String(updateErr))
+                console.log(`[${i + 1}/${records.length}] (${stepPct}%) ${rec.id} uploaded to ${res.link} BUT prod update failed: ${details}`)
+            }
         } else {
             failed++
-            console.log(`[${i + 1}/${records.length}] (${stepPct}%) ${rec.id} FAILED (${res.error})`)
+            console.log(`[${i + 1}/${records.length}] (${stepPct}%) ${rec.id} FAILED (${res.error})${rlText ? ` (${rlText})` : ''}`)
             if (res.status === 429 || /rate limit|over capacity/i.test(res.error)) {
-                console.log('\n[Imgur Rate Limit] Imgur API quota/capacity reached. Pausing sync.')
+                console.log(`\n[Imgur Rate Limit] Imgur API quota/capacity reached. Pausing sync.${rlText ? ` (${rlText})` : ''}`)
                 break
             }
         }
@@ -217,5 +254,10 @@ async function main() {
 
 main().catch((err) => {
     console.error('Fatal error:', err?.message || err)
+    if (err?.status) console.error('Status:', err.status)
+    if (err?.url) console.error('URL:', err.url)
+    if (err?.response && Object.keys(err.response).length > 0) {
+        console.error('Response:', JSON.stringify(err.response))
+    }
     process.exit(1)
 })
