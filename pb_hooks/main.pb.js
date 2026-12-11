@@ -185,6 +185,21 @@ routerAdd("GET", "/api/climbs/update", handleUpdateClimbsRequest);
  * - mediaLimit: max photos to sync to Imgur in this run (default: 10)
  * - dryRun: "true" to simulate without writing
  */
+function parseSyncRequestContext(e) {
+    let query = {};
+    let body = {};
+    try {
+        const info = e.requestInfo();
+        query = info?.query || {};
+        body = info?.body || {};
+    } catch (_) {}
+
+    const getParam = (key) => (body && body[key] !== undefined ? body[key] : (query && query[key] !== undefined ? query[key] : undefined));
+    const userAgent = String(e.request?.headers?.get("User-Agent") || "");
+    const triggeredBy = userAgent.toLowerCase().includes("cron") ? "cron" : "api";
+    return { getParam, triggeredBy };
+}
+
 function handleUnifiedSyncRequest(e) {
     const {
         updateClimbsFromOpenBeta,
@@ -195,20 +210,7 @@ function handleUnifiedSyncRequest(e) {
         getLatestSyncLog,
     } = require(`${__hooks}/pages/utils/pocket.js`);
 
-    const {
-        getAdminSetting,
-        getImgurClientId,
-    } = require(`${__hooks}/pages/utils/common.js`);
-
-    let query = {};
-    let body = {};
-    try {
-        const info = e.requestInfo();
-        query = info?.query || {};
-        body = info?.body || {};
-    } catch (_) {}
-
-    const getParam = (key) => (body && body[key] !== undefined ? body[key] : (query && query[key] !== undefined ? query[key] : undefined));
+    const { getParam, triggeredBy } = parseSyncRequestContext(e);
 
     if (!isAuthorizedSyncRequest(e, getParam)) {
         return e.json(401, {
@@ -240,16 +242,22 @@ function handleUnifiedSyncRequest(e) {
     const timeoutSeconds = parseInt(getParam("timeoutSeconds") || getParam("timeout") || 55, 10);
 
     const syncMediaParam = getParam("syncMedia") !== undefined ? getParam("syncMedia") : getParam("sync_media");
-    const imgurClientId = getImgurClientId();
     const shouldSyncMedia = syncMediaParam !== undefined
         ? (String(syncMediaParam).toLowerCase() === "true" || syncMediaParam === true)
-        : Boolean(imgurClientId);
+        : false;
     const mediaLimit = parseInt(getParam("mediaLimit") || getParam("media_limit") || 10, 10);
 
-    $app.logger().info("[Sync API] Cron data sync triggered", "mode", mode, "all", all, "timeoutSeconds", timeoutSeconds);
+    const effectiveTimeout = timeoutSeconds > 0 ? timeoutSeconds : 55;
+    const reserveMediaBudget = shouldSyncMedia && !dryRun && effectiveTimeout >= 20
+        ? Math.min(15, Math.floor(effectiveTimeout * 0.3))
+        : 0;
+    const climbsTimeoutSeconds = effectiveTimeout - reserveMediaBudget;
+
+    $app.logger().info("[Sync API] Cron data sync triggered", "mode", mode, "all", all, "timeoutSeconds", effectiveTimeout);
 
     const startedAt = new Date().toISOString();
     const startTime = Date.now();
+    const syncDeadlineMs = startTime + effectiveTimeout * 1000;
 
     try {
         const climbsStats = updateClimbsFromOpenBeta({
@@ -260,13 +268,13 @@ function handleUnifiedSyncRequest(e) {
             all,
             dryRun,
             areaUuid,
-            timeoutSeconds: timeoutSeconds > 0 ? timeoutSeconds : 55,
+            timeoutSeconds: climbsTimeoutSeconds,
         });
 
         let mediaStats = null;
         if (shouldSyncMedia && !dryRun && climbsStats.status !== "error") {
             try {
-                mediaStats = syncPendingMediaToImgur(mediaLimit);
+                mediaStats = syncPendingMediaToImgur(mediaLimit, { deadlineMs: syncDeadlineMs });
             } catch (mediaErr) {
                 $app.logger().warn("[Sync API] Media sync error during cron", "error", mediaErr);
                 mediaStats = { error: mediaErr?.message || String(mediaErr) };
@@ -289,9 +297,6 @@ function handleUnifiedSyncRequest(e) {
         } else if (climbsStats.failedBatches && climbsStats.failedBatches.length > 0) {
             errorMessage = `Failed batches: ${climbsStats.failedBatches.length}`;
         }
-
-        const userAgent = String(e.request?.headers?.get("User-Agent") || "");
-        const triggeredBy = userAgent.toLowerCase().includes("cron") ? "cron" : "api";
 
         const areasProcessed = climbsStats.areasProcessed || 0;
         const climbsUpdated = climbsStats.climbsUpdated || 0;
@@ -414,8 +419,140 @@ function handleUnifiedSyncRequest(e) {
     }
 }
 
+/**
+ * Dedicated Imgur Media Sync Endpoint for Cron Jobs & Webhooks
+ *
+ * GET/POST /api/sync/media
+ *
+ * Supported query / body params:
+ * - token / secret: CRON_SECRET or superuser bearer token
+ * - status: "1" / "true" to return recent sync logs without triggering a run
+ * - limit / mediaLimit: max pending photos to upload in this run (default: 10, max: 30)
+ * - timeoutSeconds / timeout: safety timeout in seconds (default: 55)
+ */
+function handleMediaSyncRequest(e) {
+    const {
+        syncPendingMediaToImgur,
+        createSyncLogRecord,
+        getRecentSyncLogs,
+        getLatestSyncLog,
+    } = require(`${__hooks}/pages/utils/pocket.js`);
+
+    const { getParam, triggeredBy } = parseSyncRequestContext(e);
+
+    if (!isAuthorizedSyncRequest(e, getParam)) {
+        return e.json(401, {
+            ok: false,
+            status: "unauthorized",
+            message: "Unauthorized: Invalid or missing cron secret or superuser token. Provide ?token=... or Authorization: Bearer ...",
+        });
+    }
+
+    const isStatusQuery = String(getParam("status") || "").toLowerCase();
+    if (isStatusQuery === "1" || isStatusQuery === "true") {
+        const recentLogs = getRecentSyncLogs(10);
+        return e.json(200, {
+            ok: true,
+            status: "ok",
+            lastSync: recentLogs[0] || getLatestSyncLog(),
+            history: recentLogs,
+        });
+    }
+
+    const mediaLimit = parseInt(getParam("limit") || getParam("mediaLimit") || getParam("media_limit") || 10, 10);
+    const timeoutSeconds = parseInt(getParam("timeoutSeconds") || getParam("timeout") || 55, 10);
+    const effectiveTimeout = timeoutSeconds > 0 ? timeoutSeconds : 55;
+
+    const startedAt = new Date().toISOString();
+    const startTime = Date.now();
+    const deadlineMs = startTime + effectiveTimeout * 1000;
+
+    try {
+        const mediaStats = syncPendingMediaToImgur(mediaLimit, { deadlineMs }) || { uploaded: 0, remaining: 0, errors: [] };
+        const completedAt = new Date().toISOString();
+        const durationSeconds = Math.round((Date.now() - startTime) / 10) / 100;
+
+        const mediaUploaded = mediaStats.uploaded || 0;
+        const mediaRemaining = mediaStats.remaining || 0;
+        const mediaErrors = Array.isArray(mediaStats.errors) ? mediaStats.errors : [];
+        const fatalError = mediaStats.error ? String(mediaStats.error?.message || mediaStats.error) : null;
+
+        let syncStatus = "success";
+        if (fatalError) {
+            syncStatus = "error";
+        } else if (mediaStats.timedOut || (mediaErrors.length > 0 && mediaUploaded > 0)) {
+            syncStatus = "partial_success";
+        } else if (mediaErrors.length > 0 && mediaUploaded === 0) {
+            syncStatus = "error";
+        }
+
+        const errorMessage = fatalError
+            || (mediaErrors.length > 0 ? `Media upload errors: ${mediaErrors.length}` : "");
+
+        const syncLog = createSyncLogRecord({
+            status: syncStatus,
+            syncType: "media",
+            mode: "imgur",
+            durationSeconds,
+            startedAt,
+            completedAt,
+            mediaUploaded,
+            mediaRemaining,
+            errorMessage,
+            details: { media: mediaStats },
+            triggeredBy,
+        });
+
+        const httpStatus = syncStatus === "error" ? 500 : (syncStatus === "partial_success" ? 206 : 200);
+        return e.json(httpStatus, {
+            ok: syncStatus !== "error",
+            status: syncStatus,
+            mode: "imgur",
+            triggeredBy,
+            startedAt,
+            completedAt,
+            timestamp: completedAt,
+            durationSeconds,
+            syncLogId: syncLog?.id || null,
+            itemsSynced: mediaUploaded,
+            itemsNotSynced: mediaRemaining,
+            itemsFailed: mediaErrors.length,
+            errorMessage: errorMessage || null,
+            media: mediaStats,
+        });
+    } catch (err) {
+        $app.logger().error("[Media Sync API] Sync failed", "error", err);
+        const completedAt = new Date().toISOString();
+        const durationSeconds = Math.round((Date.now() - startTime) / 10) / 100;
+
+        const syncLog = createSyncLogRecord({
+            status: "error",
+            syncType: "media",
+            mode: "imgur",
+            durationSeconds,
+            startedAt,
+            completedAt,
+            errorMessage: err?.message || String(err),
+            details: { error: err?.message || String(err) },
+            triggeredBy,
+        });
+
+        return e.json(500, {
+            ok: false,
+            status: "error",
+            message: "Failed to sync pending media to Imgur",
+            error: err?.message || String(err),
+            syncLogId: syncLog?.id || null,
+        });
+    }
+}
+
 routerAdd("POST", "/api/sync", handleUnifiedSyncRequest);
 routerAdd("GET", "/api/sync", handleUnifiedSyncRequest);
+routerAdd("POST", "/api/sync/climbs", handleUnifiedSyncRequest);
+routerAdd("GET", "/api/sync/climbs", handleUnifiedSyncRequest);
+routerAdd("POST", "/api/sync/media", handleMediaSyncRequest);
+routerAdd("GET", "/api/sync/media", handleMediaSyncRequest);
 routerAdd("POST", "/api/cron/sync", handleUnifiedSyncRequest);
 routerAdd("GET", "/api/cron/sync", handleUnifiedSyncRequest);
 

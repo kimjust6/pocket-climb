@@ -163,6 +163,98 @@ test('formatLatestPhotoItem resolves media URLs, climb/area links, grades, and l
     assert.equal(areaOnlyPhoto.title, 'Main Wall');
     assert.equal(areaOnlyPhoto.grade, '');
     assert.equal(areaOnlyPhoto.targetUrl, '/area/main-wall/are1');
+
+    const swappedRec = makeRecord('med3', {
+        mediaUrl: '/u/abc/openbeta.png',
+        originalUrl: 'http://i.imgur.com/xyz9876.jpg',
+        created: '2026-11-04 10:00:00.000Z',
+    });
+    const swappedPhoto = formatLatestPhotoItem(swappedRec, climbRec, areaRec);
+    assert.equal(swappedPhoto.url, 'https://i.imgur.com/xyz9876.jpg');
+    assert.equal(swappedPhoto.fallbackUrl, 'https://media.openbeta.io/u/abc/openbeta.png');
 });
+
+test('getLatestSyncedMedia prioritizes Imgur records and falls back to OpenBeta records', () => {
+    const { getLatestSyncedMedia } = require('../pb_hooks/pages/utils/pocket.js');
+    const calls = [];
+    const prevApp = globalThis.$app;
+
+    globalThis.$app = {
+        logger: () => ({ error: () => {} }),
+        findRecordsByFilter: (collection, filter, sort, limit) => {
+            calls.push({ collection, filter, sort, limit });
+            if (filter.includes("mediaUrl ~ 'i.imgur.com/'")) {
+                return [
+                    {
+                        id: 'm1',
+                        getString: (k) => ({ mediaUrl: 'https://i.imgur.com/first11.jpg', climb: '', area: '' }[k] || ''),
+                    },
+                ];
+            }
+            if (filter.includes("mediaUrl !~ 'i.imgur.com/'")) {
+                return [
+                    {
+                        id: 'm2',
+                        getString: (k) => ({ mediaUrl: '/u/fallback.jpg', climb: '', area: '' }[k] || ''),
+                    },
+                ];
+            }
+            return [];
+        },
+    };
+
+    try {
+        const res = getLatestSyncedMedia(3);
+        assert.equal(res.mediaRecords.length, 2);
+        assert.equal(res.mediaRecords[0].id, 'm1');
+        assert.equal(res.mediaRecords[1].id, 'm2');
+        assert.equal(calls[0].sort, '-updated,-created,-uploadTime');
+        assert.equal(calls[0].limit, 3);
+        assert.equal(calls[1].limit, 2);
+    } finally {
+        globalThis.$app = prevApp;
+    }
+});
+
+test('uploadImageUrlToImgur falls back to downloading and base64-uploading when URL upload fails', () => {
+    const { uploadImageUrlToImgur } = require('../pb_hooks/pages/utils/media.js');
+    const prevHttp = globalThis.$http;
+    const sent = [];
+
+    globalThis.$http = {
+        send: (opts) => {
+            sent.push({ url: opts.url, method: opts.method, body: opts.body });
+            if (opts.method === 'POST' && String(opts.body).includes('type=url')) {
+                return { statusCode: 400, json: { success: false, data: { error: 'URL fetch failed' } } };
+            }
+            if (opts.method === 'GET' && opts.url === 'https://media.openbeta.io/u/test.jpg') {
+                return { statusCode: 200, body: Uint8Array.from([1, 2, 3, 4]) };
+            }
+            if (opts.method === 'POST' && String(opts.body).includes('"type":"base64"')) {
+                return {
+                    statusCode: 200,
+                    json: {
+                        success: true,
+                        data: { link: 'http://i.imgur.com/fallback1.jpg', id: 'fallback1', width: 10, height: 10, size: 4 },
+                    },
+                };
+            }
+            return { statusCode: 500, json: {} };
+        },
+    };
+
+    try {
+        const res = uploadImageUrlToImgur('https://media.openbeta.io/u/test.jpg', 'Test', 'client-123');
+        assert.equal(res.ok, true);
+        assert.equal(res.link, 'https://i.imgur.com/fallback1.jpg');
+        assert.equal(sent.length, 3);
+        assert.equal(sent[1].method, 'GET');
+        assert.ok(String(sent[2].body).includes('"type":"base64"'));
+    } finally {
+        globalThis.$http = prevHttp;
+    }
+});
+
+
 
 

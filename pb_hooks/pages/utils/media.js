@@ -117,7 +117,7 @@ function formatClimbMediaDate(rawDate) {
 function formatClimbMediaItem(record, currentUserId = '') {
     if (!record) return null;
     const rawUrl = typeof record.getString === 'function' ? record.getString('mediaUrl') : (record.mediaUrl || '');
-    const url = resolveClimbMediaUrl(rawUrl);
+    let url = resolveClimbMediaUrl(rawUrl);
     if (!url) return null;
 
     const rawOriginal = typeof record.getString === 'function' ? record.getString('originalUrl') : (record.originalUrl || '');
@@ -132,6 +132,13 @@ function formatClimbMediaItem(record, currentUserId = '') {
     }
     if (!fallbackUrl) {
         fallbackUrl = url;
+    }
+
+    // Prefer Imgur as the primary URL and keep OpenBeta/non-Imgur as the fallback
+    if (!isValidImgurDirectUrl(url) && isValidImgurDirectUrl(fallbackUrl)) {
+        const openBetaUrl = url;
+        url = fallbackUrl;
+        fallbackUrl = openBetaUrl;
     }
 
     const getStr = (field) => (typeof record.getString === 'function' ? record.getString(field) : (record[field] || ''));
@@ -158,7 +165,36 @@ function formatClimbMediaItem(record, currentUserId = '') {
 }
 
 /**
- * Upload an image URL directly to Imgur anonymously via Client-ID
+ * Encode a byte array / Go []byte / Uint8Array to a base64 string without Node Buffer dependency.
+ * @param {Uint8Array|Array<number>} bytes
+ * @returns {string}
+ */
+function bytesToBase64(bytes) {
+    if (!bytes || !bytes.length) return '';
+    if (typeof Buffer !== 'undefined') {
+        return Buffer.from(bytes).toString('base64');
+    }
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    let out = '';
+    const len = bytes.length;
+    for (let i = 0; i < len; i += 3) {
+        const b0 = bytes[i] & 0xff;
+        const hasB1 = i + 1 < len;
+        const hasB2 = i + 2 < len;
+        const b1 = hasB1 ? (bytes[i + 1] & 0xff) : 0;
+        const b2 = hasB2 ? (bytes[i + 2] & 0xff) : 0;
+
+        out += alphabet[b0 >> 2];
+        out += alphabet[((b0 & 0x03) << 4) | (b1 >> 4)];
+        out += hasB1 ? alphabet[((b1 & 0x0f) << 2) | (b2 >> 6)] : '=';
+        out += hasB2 ? alphabet[b2 & 0x3f] : '=';
+    }
+    return out;
+}
+
+/**
+ * Upload an image URL directly to Imgur anonymously via Client-ID,
+ * falling back to downloading the image bytes and uploading as base64 if URL fetch fails.
  * @param {string} imageUrl
  * @param {string} title
  * @param {string} clientId
@@ -212,28 +248,72 @@ function uploadImageUrlToImgur(imageUrl, title = '', clientId = '') {
             json = null;
         }
 
-        if (!res || res.statusCode < 200 || res.statusCode >= 300 || !json?.success || !json?.data?.link) {
-            const errMsg = json?.data?.error?.message || json?.data?.error || `Imgur upload failed (${res?.statusCode || 'network error'}).`;
+        if (res && res.statusCode >= 200 && res.statusCode < 300 && json?.success && json?.data?.link) {
+            let link = String(json.data.link);
+            if (link.startsWith('http://')) {
+                link = 'https://' + link.slice(7);
+            }
+
+            return {
+                ok: true,
+                status: res.statusCode,
+                link,
+                id: json.data.id || '',
+                width: json.data.width || 0,
+                height: json.data.height || 0,
+                size: json.data.size || 0
+            };
+        }
+
+        const errMsg = json?.data?.error?.message || json?.data?.error || `Imgur upload failed (${res?.statusCode || 'network error'}).`;
+        if (res?.statusCode === 429) {
             return {
                 ok: false,
-                status: res?.statusCode || 500,
+                status: 429,
                 error: errMsg
             };
         }
 
-        let link = String(json.data.link);
-        if (link.startsWith('http://')) {
-            link = 'https://' + link.slice(7);
-        }
+        // Fallback: download image bytes from source URL and upload as base64
+        try {
+            const fetchRes = $http.send({
+                url: rawUrl,
+                method: 'GET',
+                headers: {
+                    'User-Agent': 'WikiBloc/1.0',
+                    Accept: 'image/*,*/*;q=0.8'
+                },
+                timeout: 20
+            });
+            const bodyBytes = fetchRes?.body;
+            if (fetchRes && fetchRes.statusCode >= 200 && fetchRes.statusCode < 300 && bodyBytes && bodyBytes.length > 0) {
+                const b64 = bytesToBase64(bodyBytes);
+                if (b64) {
+                    const b64Res = uploadBase64ToImgur(b64, title, resolvedClientId);
+                    if (b64Res.ok && b64Res.data?.mediaUrl) {
+                        return {
+                            ok: true,
+                            status: b64Res.status,
+                            link: b64Res.data.mediaUrl,
+                            id: b64Res.data.imgurId || '',
+                            width: b64Res.data.width || 0,
+                            height: b64Res.data.height || 0,
+                            size: b64Res.data.size || 0
+                        };
+                    }
+                    return {
+                        ok: false,
+                        status: b64Res.status || res?.statusCode || 500,
+                        error: b64Res.error || errMsg
+                    };
+                }
+            }
+        } catch (_) {}
 
         return {
-            ok: true,
-            status: res.statusCode,
-            link,
-            id: json.data.id || '',
-            width: json.data.width || 0,
-            height: json.data.height || 0,
-            size: json.data.size || 0
+            ok: false,
+            status: res?.statusCode || 500,
+            error: errMsg
         };
     } catch (err) {
         return {
