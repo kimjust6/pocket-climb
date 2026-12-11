@@ -110,19 +110,27 @@
                 </button>
             </div>
 
-            <!-- Grade Tier Filter Dropdown -->
-            <div class="sm:col-span-4">
+            <!-- Grade Min/Max Range Filter -->
+            <div class="sm:col-span-4 grid grid-cols-2 gap-2">
                 <select
-                    v-model="gradeTierFilter"
+                    v-model="minGradeRank"
                     class="select select-bordered select-sm w-full rounded-xl bg-base-100 border-base-content/25 text-xs focus:outline-none focus:ring-2 focus:ring-accent font-medium"
-                    aria-label="Filter by difficulty tier"
+                    aria-label="Minimum grade"
                 >
-                    <option value="ALL">All Difficulties</option>
-                    <option value="Beginner">Beginner (≤ 5.7 / VB-V0)</option>
-                    <option value="Intermediate">Intermediate (5.8 – 5.10d / V1-V4)</option>
-                    <option value="Advanced">Advanced (5.11a – 5.12d / V5-V8)</option>
-                    <option value="Expert">Expert (5.13a – 5.13d / V9-V12)</option>
-                    <option value="Elite">Elite (5.14+ / V13+)</option>
+                    <option value="">Min Grade</option>
+                    <option v-for="opt in availableGradeOptions" :key="'min-' + opt.rank" :value="String(opt.rank)">
+                        {{ opt.label }}
+                    </option>
+                </select>
+                <select
+                    v-model="maxGradeRank"
+                    class="select select-bordered select-sm w-full rounded-xl bg-base-100 border-base-content/25 text-xs focus:outline-none focus:ring-2 focus:ring-accent font-medium"
+                    aria-label="Maximum grade"
+                >
+                    <option value="">Max Grade</option>
+                    <option v-for="opt in availableGradeOptions" :key="'max-' + opt.rank" :value="String(opt.rank)">
+                        {{ opt.label }}
+                    </option>
                 </select>
             </div>
 
@@ -135,10 +143,15 @@
                 >
                     <option value="default">Default Order</option>
                     <option value="name-asc">Name (A → Z)</option>
+                    <option value="name-desc">Name (Z → A)</option>
                     <option value="grade-asc">Grade (Easiest First)</option>
                     <option value="grade-desc">Grade (Hardest First)</option>
+                    <option value="discipline-asc">Discipline (A → Z)</option>
+                    <option value="discipline-desc">Discipline (Z → A)</option>
                     <option value="length-desc">Length (Tallest First)</option>
+                    <option value="length-asc">Length (Shortest First)</option>
                     <option value="pitches-desc">Pitches (Most First)</option>
+                    <option value="pitches-asc">Pitches (Fewest First)</option>
                 </select>
             </div>
         </div>
@@ -418,11 +431,36 @@
             <table class="table table-sm w-full">
                 <thead>
                     <tr class="border-b border-base-content/10 text-secondary text-xs uppercase tracking-wider font-bold">
-                        <th>Route Name</th>
-                        <th>Grade</th>
-                        <th>Discipline</th>
-                        <th class="hidden sm:table-cell">Length</th>
-                        <th class="hidden md:table-cell">Pitches</th>
+                        <th :aria-sort="getAriaSort('name')">
+                            <button type="button" @click="toggleColumnSort('name', 'asc')" class="inline-flex items-center gap-1 hover:text-accent cursor-pointer uppercase font-bold">
+                                <span>Route Name</span>
+                                <span aria-hidden="true" class="text-[10px] opacity-70">{{ getSortArrow('name') }}</span>
+                            </button>
+                        </th>
+                        <th :aria-sort="getAriaSort('grade')">
+                            <button type="button" @click="toggleColumnSort('grade', 'asc')" class="inline-flex items-center gap-1 hover:text-accent cursor-pointer uppercase font-bold">
+                                <span>Grade</span>
+                                <span aria-hidden="true" class="text-[10px] opacity-70">{{ getSortArrow('grade') }}</span>
+                            </button>
+                        </th>
+                        <th :aria-sort="getAriaSort('discipline')">
+                            <button type="button" @click="toggleColumnSort('discipline', 'asc')" class="inline-flex items-center gap-1 hover:text-accent cursor-pointer uppercase font-bold">
+                                <span>Discipline</span>
+                                <span aria-hidden="true" class="text-[10px] opacity-70">{{ getSortArrow('discipline') }}</span>
+                            </button>
+                        </th>
+                        <th class="hidden sm:table-cell" :aria-sort="getAriaSort('length')">
+                            <button type="button" @click="toggleColumnSort('length', 'desc')" class="inline-flex items-center gap-1 hover:text-accent cursor-pointer uppercase font-bold">
+                                <span>Length</span>
+                                <span aria-hidden="true" class="text-[10px] opacity-70">{{ getSortArrow('length') }}</span>
+                            </button>
+                        </th>
+                        <th class="hidden md:table-cell" :aria-sort="getAriaSort('pitches')">
+                            <button type="button" @click="toggleColumnSort('pitches', 'desc')" class="inline-flex items-center gap-1 hover:text-accent cursor-pointer uppercase font-bold">
+                                <span>Pitches</span>
+                                <span aria-hidden="true" class="text-[10px] opacity-70">{{ getSortArrow('pitches') }}</span>
+                            </button>
+                        </th>
                         <th class="text-right">Actions</th>
                     </tr>
                 </thead>
@@ -505,201 +543,5 @@
     </div>
 </section>
 
-<script>
-(function () {
-    if (typeof Vue === 'undefined') return;
-    const { createApp, ref, computed, watch, onMounted } = Vue;
-
-    const rootEl = document.getElementById('area-climbs-island');
-    if (!rootEl || rootEl.__vue_app__) return;
-
-    const climbsDataEl = document.getElementById('area-climbs-island-data');
-    const authDataEl = document.getElementById('area-climbs-auth-data');
-
-    let initialClimbs = [];
-    let initialAuth = { isAuthenticated: false, canonicalPath: '/' };
-
-    if (climbsDataEl) {
-        try { initialClimbs = JSON.parse(climbsDataEl.textContent || '[]'); } catch (_) {}
-    }
-    if (authDataEl) {
-        try { initialAuth = JSON.parse(authDataEl.textContent || '{}'); } catch (_) {}
-    }
-
-    const router = window.appRouter || (typeof VueRouter !== 'undefined' ? VueRouter.createRouter({
-        history: VueRouter.createWebHistory(),
-        routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }]
-    }) : null);
-
-    const app = createApp({
-        setup() {
-            const isMounted = ref(false);
-            const allClimbs = ref(initialClimbs);
-            const auth = ref(initialAuth);
-
-            let route = null;
-            let routerInstance = null;
-            if (typeof VueRouter !== 'undefined') {
-                try {
-                    route = VueRouter.useRoute();
-                    routerInstance = VueRouter.useRouter();
-                } catch (_) {}
-            }
-
-            const initialQ = (route && route.query && typeof route.query.climb_q === 'string')
-                ? route.query.climb_q
-                : '';
-            const initialDisc = (route && route.query && typeof route.query.disc === 'string')
-                ? route.query.disc
-                : 'ALL';
-            const initialTier = (route && route.query && typeof route.query.tier === 'string')
-                ? route.query.tier
-                : 'ALL';
-            const initialSort = (route && route.query && typeof route.query.sort === 'string')
-                ? route.query.sort
-                : 'default';
-
-            const searchQuery = ref(initialQ);
-            const disciplineFilter = ref(initialDisc);
-            const gradeTierFilter = ref(initialTier);
-            const sortBy = ref(initialSort);
-            const viewMode = ref('grid');
-
-            onMounted(() => {
-                isMounted.value = true;
-                try {
-                    const savedView = localStorage.getItem('wiki_bloc_view_mode');
-                    if (savedView === 'grid' || savedView === 'compact') {
-                        viewMode.value = savedView;
-                    }
-                } catch (_) {}
-            });
-
-            if (route) {
-                watch(() => route.query.climb_q, (newQ) => {
-                    if (typeof newQ === 'string' && newQ !== searchQuery.value) {
-                        searchQuery.value = newQ;
-                    }
-                });
-                watch(() => route.query.disc, (newD) => {
-                    if (typeof newD === 'string' && newD !== disciplineFilter.value) {
-                        disciplineFilter.value = newD;
-                    }
-                });
-                watch(() => route.query.tier, (newT) => {
-                    if (typeof newT === 'string' && newT !== gradeTierFilter.value) {
-                        gradeTierFilter.value = newT;
-                    }
-                });
-            }
-
-            // Extract unique disciplines with route counts
-            const availableDisciplines = computed(() => {
-                const map = {};
-                allClimbs.value.forEach(cl => {
-                    (cl.disciplines || []).forEach(d => {
-                        const k = d.toLowerCase();
-                        map[k] = (map[k] || 0) + 1;
-                    });
-                });
-                return Object.keys(map).map(k => ({
-                    name: k,
-                    label: k,
-                    count: map[k]
-                })).sort((a, b) => b.count - a.count);
-            });
-
-            const hasActiveFilters = computed(() => {
-                return searchQuery.value.trim() !== '' ||
-                    disciplineFilter.value !== 'ALL' ||
-                    gradeTierFilter.value !== 'ALL' ||
-                    sortBy.value !== 'default';
-            });
-
-            function resetAllFilters() {
-                searchQuery.value = '';
-                disciplineFilter.value = 'ALL';
-                gradeTierFilter.value = 'ALL';
-                sortBy.value = 'default';
-            }
-
-            const filteredClimbs = computed(() => {
-                const q = searchQuery.value.trim().toLowerCase();
-                const disc = disciplineFilter.value.toLowerCase();
-                const tier = gradeTierFilter.value;
-                const sort = sortBy.value;
-
-                let list = allClimbs.value.filter(cl => {
-                    // Discipline filter
-                    if (disc !== 'all') {
-                        const clDiscs = (cl.disciplines || []).map(d => d.toLowerCase());
-                        if (!clDiscs.includes(disc)) return false;
-                    }
-
-                    // Grade Tier filter
-                    if (tier !== 'ALL') {
-                        if (cl.difficultyTier !== tier) return false;
-                    }
-
-                    // Search query
-                    if (q) {
-                        const nameMatch = (cl.name || '').toLowerCase().includes(q);
-                        const faMatch = (cl.fa || '').toLowerCase().includes(q);
-                        const subMatch = (cl.subAreaName || '').toLowerCase().includes(q);
-                        const gradeMatch = (cl.primaryGrade || '').toLowerCase().includes(q);
-                        const descMatch = (cl.description || '').toLowerCase().includes(q);
-                        if (!nameMatch && !faMatch && !subMatch && !gradeMatch && !descMatch) {
-                            return false;
-                        }
-                    }
-
-                    return true;
-                });
-
-                // Sorting
-                if (sort === 'name-asc') {
-                    list = [...list].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-                } else if (sort === 'grade-asc') {
-                    list = [...list].sort((a, b) => (a.difficultyRank || 0) - (b.difficultyRank || 0));
-                } else if (sort === 'grade-desc') {
-                    list = [...list].sort((a, b) => (b.difficultyRank || 0) - (a.difficultyRank || 0));
-                } else if (sort === 'length-desc') {
-                    list = [...list].sort((a, b) => (b.length || 0) - (a.length || 0));
-                } else if (sort === 'pitches-desc') {
-                    list = [...list].sort((a, b) => (b.pitchesCount || 0) - (a.pitchesCount || 0));
-                }
-
-                return list;
-            });
-
-            function handleImageError(event, fallbackUrl) {
-                if (fallbackUrl && event && event.target && event.target.src !== fallbackUrl) {
-                    event.target.src = fallbackUrl;
-                }
-            }
-
-            return {
-                isMounted,
-                allClimbs,
-                auth,
-                searchQuery,
-                disciplineFilter,
-                gradeTierFilter,
-                sortBy,
-                viewMode,
-                availableDisciplines,
-                hasActiveFilters,
-                filteredClimbs,
-                resetAllFilters,
-                handleImageError
-            };
-        }
-    });
-
-    if (router) {
-        try { app.use(router); } catch (_) {}
-    }
-    app.mount(rootEl);
-})();
-</script>
+<script src="/js/islands/area-climbs.js"></script>
 

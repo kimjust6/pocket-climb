@@ -19,7 +19,6 @@
         { path: '/privacy', name: 'privacy', component: { render: () => null } },
         { path: '/terms', name: 'terms', component: { render: () => null } },
         { path: '/faq', name: 'faq', component: { render: () => null } },
-        { path: '/zen', name: 'zen', component: { render: () => null } },
         { path: '/:pathMatch(.*)*', name: 'catch-all', component: { render: () => null } }
     ];
 
@@ -168,17 +167,26 @@
     }
 
     /**
-     * Update active navigation link styles in navbar and sidebar
+     * Update active navigation link styles and login redirect href in navbar and sidebar
      */
-    function updateActiveNavLinks(newPath) {
+    function updateActiveNavLinks(newPath, newSearch = '') {
         const navLinks = document.querySelectorAll(
             'nav[aria-label="Main Navigation"] a, nav[aria-label="Mobile Navigation"] a'
         );
+        const fullTarget = newPath + (newSearch || '');
+        const updatedLoginHref = (newPath && newPath !== '/' && !newPath.startsWith('/login'))
+            ? `/login?redirect=${encodeURIComponent(fullTarget)}`
+            : '/login';
+
         navLinks.forEach((link) => {
             const href = link.getAttribute('href');
             if (!href) return;
             try {
                 const url = new URL(href, window.location.origin);
+                if (url.pathname === '/login') {
+                    link.setAttribute('href', updatedLoginHref);
+                }
+
                 const isExact = url.pathname === newPath;
                 const isHome = url.pathname === '/' && newPath === '/';
                 const isChild = !isHome && url.pathname !== '/' && newPath.startsWith(url.pathname);
@@ -318,7 +326,7 @@
                 unmountIslands(currentMain);
                 currentMain.innerHTML = newMain.innerHTML;
                 executeScripts(currentMain);
-                updateActiveNavLinks(parsedTarget.pathname);
+                updateActiveNavLinks(parsedTarget.pathname, parsedTarget.search);
 
                 if (pushState && window.location.href !== parsedTarget.href) {
                     window.history.pushState({}, '', parsedTarget.href);
@@ -433,13 +441,9 @@
         } catch (_) {}
     });
 
-    // Seed current page into cache and sync active nav links on DOM ready
+    // Sync active nav links on DOM ready (avoid caching post-Vue-mutated DOM)
     const initPage = () => {
-        updateActiveNavLinks(window.location.pathname);
-        setCachedPage(window.location.pathname + window.location.search, {
-            finalUrl: window.location.href,
-            html: document.documentElement.outerHTML
-        });
+        updateActiveNavLinks(window.location.pathname, window.location.search);
     };
 
     if (document.readyState === 'loading') {

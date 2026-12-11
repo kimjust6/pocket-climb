@@ -1,111 +1,38 @@
 const {
-    POCKET_SLA_BREACHING_SOON,
-    ZENDESK_API_ENDPOINT,
-    ZENDESK_ASSIGNEE_ID_JUSTIN,
-    POCKET_COLLECTION_ZENDESK_TICKETS,
-    POCKET_ZENDESKUSER_DISCORDUSER,
     POCKET_COLLECTION_ADMIN_SETTINGS,
-    POCKET_ADMIN_DISCORD_BOT_TOKEN,
     POCKET_ADMIN_IMGUR_CLIENT_ID,
     OPENBETA_MEDIA_BASE_URL,
     IMGUR_UPLOAD_ENDPOINT,
-    DISCORD_API_ENDPOINT,
-    DISCORD_ID_JUSTIN,
-    POCKET_COLLECTION_ZENDESK_ORGANIZATIONS,
-    ZENDESK_STATUS_CHANGED_TYPE,
-    ZENDESK_CLOSED_STATUS,
-    ZENDESK_TICKET_CREATED,
     AUTH_COOKIE_NAME,
     AUTH_COOKIE_MAX_AGE
 } = require(`${__hooks}/pages/utils/constants.js`);
+const {
+    sanitizeSearchTerm,
+    trackGAEvent: _trackGAEventBase
+} = require(`${__hooks}/pages/utils/analytics.js`);
 
-
-/**
- * 
- * @param {Object} data 
- * @returns {Object|null}
- */
-function privateGetBody(data) {
-    // Handle both webhook format and stored record format
-    // Webhook format: data.body.body or data.body
-    // Stored format: data (already at the body level)
-
-    // If data has body.body structure (webhook format)
-    if (data?.body?.body) {
-        return data.body.body;
-    }
-
-    // If data has body structure (webhook format)
-    if (data?.body) {
-        return data.body;
-    }
-
-    // If data has detail directly (stored format after JSON.parse)
-    if (data?.detail) {
-        return data;
-    }
-
-    // Otherwise return data as-is (might be the body itself)
-    return data ?? null;
-}
-
-/**
- *
- * @param {Object} data
- * @returns {boolean}
- */
-function privateIsStatusChangedEvent(data) {
-    const body = privateGetBody(data);
-    return body?.type === ZENDESK_STATUS_CHANGED_TYPE;
-}
-
-function isTicketClosed(data) {
-    const body = privateGetBody(data);
-    return privateIsStatusChangedEvent(data)
-        && body?.detail?.status === ZENDESK_CLOSED_STATUS;
-}
-
-/**
- *
- * @param {Object} data
- * @returns {number}
- */
-function getTicketId(data) {
-    const body = privateGetBody(data);
-    // Try multiple paths to find ticket ID
-    let ticketId = body?.detail?.id ?? body?.id ?? body?.subject ?? "0";
-
-    // If it's already a number, return it
-    if (typeof ticketId === 'number') {
-        return ticketId;
-    }
-
-    // If it's a string with format like "Ticket: 12345", extract the number
-    if (typeof ticketId === 'string') {
-        ticketId = ticketId.split(":").pop().trim();
-    }
-
-    return parseInt(ticketId) || 0;
-}
-
-/**
- *
- * @param {Object} data
- * @returns {string|null}
- */
-function getTicketTitle(data) {
-    const body = privateGetBody(data);
-    return body?.detail?.subject ?? body?.subject ?? null;
-}
-
-/**
- *
- * @param {Object} data
- * @returns {string|null}
- */
-function getTicketType(data) {
-    const body = privateGetBody(data);
-    return body?.type ?? body?.detail?.type ?? null;
+const {
+    getImgurClientId,
+    normalizeImgurUrl,
+    isValidImgurDirectUrl,
+    resolveClimbMediaUrl,
+    parseClimbMediaTimestamp,
+    formatClimbMediaDate,
+    formatClimbMediaItem,
+    uploadImageUrlToImgur,
+    uploadBase64ToImgur,
+} = require(`${__hooks}/pages/utils/media.js`);
+const {
+    toNoCookie,
+    extractPreviewText,
+    escapeHtml,
+    resolveMarkdownHref,
+    formatInlineMarkdownText,
+    renderInlineMarkdown,
+    renderMarkdown,
+} = require(`${__hooks}/pages/utils/markdown.js`);
+function trackGAEvent(eventName, eventParams = {}, req = null) {
+    return _trackGAEventBase(eventName, eventParams, req, extractCookiesMap);
 }
 
 function formatDateTime(date) {
@@ -162,327 +89,6 @@ function slugifyTitle(title) {
 
 /**
  *
- * @param {Object} data
- * @param {string} assignee_id
- * @returns {boolean}
- */
-function isJustinsTicket(data, assignee_id = ZENDESK_ASSIGNEE_ID_JUSTIN) {
-    // get zendesk_user_id from data from collection
-    // const zendeskUserId = $app.collection("zendeskuser_discorduser").findOne({ description: "justin.kim@verndale.com" })?.zendesk_id;
-    const body = privateGetBody(data);
-    return body?.detail?.assignee_id === assignee_id;
-}
-
-/**
- * 
- * @param {Object} data 
- * @returns {string|null}
- */
-function getAssigneeId(data) {
-    const body = privateGetBody(data);
-    return body?.detail?.assignee_id ?? body?.assignee_id ?? null;
-}
-
-/**
- * 
- * @param {Object} data 
- * @returns {string|null}
- */
-function getActorId(data) {
-    const body = privateGetBody(data);
-    return body?.detail?.actor_id ?? body?.actor_id ?? null;
-}
-
-/**
- * 
- * @param {Object} ticket 
- * @returns {boolean}
- */
-function isSlaBreaching(ticket) {
-    const body = privateGetBody(ticket);
-    const tagsAdded = body?.event?.tags_added ?? body?.tags_added ?? [];
-    return Array.isArray(tagsAdded) && tagsAdded.includes(POCKET_SLA_BREACHING_SOON);
-}
-
-/**
- *
- * @param {Object} data
- * @returns {string|null}
- */
-function getZendeskUrl(data) {
-    let ticketId = getTicketId(data);
-    if (!ticketId) {
-        return null;
-    }
-    return `${ZENDESK_API_ENDPOINT}${ticketId}`
-}
-
-/**
- * Execute a function after a random delay (0..maxSeconds) using PocketBase cron.
- * Falls back to 1 second window if invalid maxSeconds provided.
- * @param {Function} fn callback to execute
- * @param {number} maxSeconds upper bound of random delay window (seconds)
- */
-function runAfterRandomDelay(fn, maxSeconds = 1) {
-    try {
-        if (typeof fn !== 'function') {
-            $app.logger().error('runAfterRandomDelay: fn must be a function');
-            return;
-        }
-        let windowSec = parseFloat(maxSeconds);
-        if (isNaN(windowSec) || windowSec < 0) {
-            windowSec = 1;
-        }
-        const delayInSeconds = Math.random() * windowSec; // 0..maxSeconds (ms)
-        runAfterDelay(fn, delayInSeconds);
-    } catch (err) {
-        $app.logger().error('runAfterRandomDelay setup failed', 'error', err);
-    }
-}
-
-
-/**
- * Execute a function after delay using PocketBase cron.
- * Falls back to 1 second window if invalid maxSeconds provided.
- * @param {Function} fn callback to execute
- * @param {number} delayInSeconds upper bound of random delay window (seconds)
- */
-function runAfterDelay(fn, delayInSeconds = 4) {
-    try {
-        const delayMs = delayInSeconds * 1000;
-        if (typeof setTimeout === 'function') {
-            setTimeout(() => {
-                try { fn(); } catch (err) { $app.logger().error('runAfterDelay execution error', 'error', err); }
-            }, delayMs);
-        } else {
-            // Fallback: execute immediately if timers unsupported.
-            try { fn(); } catch (err) { $app.logger().error('runAfterDelay immediate fallback error', 'error', err); }
-        }
-    } catch (err) {
-        $app.logger().error('runAfterDelay setup failed', 'error', err);
-    }
-}
-
-
-// pocketbase.js
-
-/**
- * 
- * @param {Object} data 
- * @returns 
- */
-function saveZendeskRecord(data) {
-    if (!data) {
-        throw new Error("Invalid collection or data");
-    }
-
-    let collection = $app.findCollectionByNameOrId(POCKET_COLLECTION_ZENDESK_TICKETS)
-
-    if (!collection) {
-        return e.json(404, { error: "zendesk_tickets collection not found" });
-    }
-
-    const assigneeId = parseInt(getAssigneeId(data) ?? "0")
-    const actorId = parseInt(getActorId(data) ?? "0")
-
-    let record = new Record(collection)
-    record.set("data", JSON.stringify(data))
-    record.set("ticketId", getTicketId(data))
-    record.set("ticketType", getTicketType(data))
-    record.set("zendeskUserId", assigneeId)
-    record.set("zendeskActorId", actorId)
-    record.set("created", Date.now())
-    record.set("updated", Date.now())
-
-    $app.save(record);
-
-}
-
-
-/**
- * 
- * @param {number} data 
- * @param {number} timeInSeconds 
- * @returns 
- */
-function findRecentTicketByTicketNumber(data, timeInSeconds = 10) {
-    let ticketId
-    if (typeof data !== "number") {
-        ticketId = getTicketId(data);
-    }
-    else {
-        ticketId = data;
-    }
-
-    if (!ticketId) {
-        return null;
-    }
-
-    let record = new Record();
-    $app.recordQuery(POCKET_COLLECTION_ZENDESK_TICKETS)
-        .andWhere($dbx.hashExp({ "ticketId": ticketId }))
-        .andWhere($dbx.rangeExp("created", Date.now() - timeInSeconds * 1000, Date.now()))
-        .orderBy("created DESC")
-        .limit(1)
-        .one(record)
-    // check if the record was created within the last `timeInSeconds` seconds
-    if (record) {
-        const createdTime = new Date(record.get("created")).getTime();
-        const currentTime = Date.now();
-        const timeDiff = (currentTime - createdTime)
-        if (timeDiff && timeDiff <= timeInSeconds * 1000) {
-            return record;
-        }
-    }
-    return null;
-}
-
-/**
- * 
- * @param {number} data 
- * @param {number} timeInSeconds 
- * @returns {Array|null}
- */
-function findRecentTicketsByTicketNumber(data, timeInSeconds = 10) {
-    let ticketId
-    if (typeof data !== "number") {
-        ticketId = getTicketId(data);
-    }
-    else {
-        ticketId = data;
-    }
-
-    if (!ticketId) {
-        return [];
-    }
-    const now = Date.now();
-    const dateStart = now - timeInSeconds * 1000;
-    const dateEnd = now;
-
-    const records = $app.findRecordsByFilter(
-        POCKET_COLLECTION_ZENDESK_TICKETS,
-        "ticketId = {:ticketId} && created >= {:dateStart} && created <= {:dateEnd}",
-        "created",
-        20,
-        0,
-        {
-            "ticketId": ticketId,
-            "dateStart": dateStart,
-            "dateEnd": dateEnd
-        }
-    );
-
-    return records || [];
-}
-
-/**
- * 
- * @param {number} data 
- * @param {number} timeInSeconds 
- * @returns {Array|null}
- */
-function findRecentTicketsByTicketNumber(data, timeInSeconds = 10) {
-    let ticketId
-    if (typeof data !== "number") {
-        ticketId = getTicketId(data);
-    }
-    else {
-        ticketId = data;
-    }
-
-    if (!ticketId) {
-        return [];
-    }
-    const now = Date.now();
-    const dateStart = now - timeInSeconds * 1000;
-    const dateEnd = now;
-
-    const records = $app.findRecordsByFilter(
-        POCKET_COLLECTION_ZENDESK_TICKETS,
-        "ticketId = {:ticketId} && created >= {:dateStart} && created <= {:dateEnd}",
-        "created",
-        20,
-        0,
-        {
-            "ticketId": ticketId,
-            "dateStart": dateStart,
-            "dateEnd": dateEnd
-        }
-    );
-
-    return records || [];
-}
-
-/**
- * Find recent tickets by Zendesk ticketId.
- * @param {number|string|object} data 
- * @param {number} timeInSeconds 
- * @returns {Array}
- */
-function findRecentTicketsByTicketNumber2(data, timeInSeconds = 10, actorId = null) {
-    let ticketId = typeof data === "number" ? data : getTicketId(data);
-    if (ticketId == null) return [];
-
-    // PocketBase expects UTC datetime like "2025-11-02 15:45:22.123Z"
-    const now = new Date();
-    const dateStart = new Date(now.getTime() - timeInSeconds * 1000)
-        .toISOString()
-        .replace("T", " ")
-        .replace("Z", "Z"); // ensures space separator instead of 'T'
-
-    let filter = `ticketId = ${ticketId} && created >= "${dateStart}"`;
-    if (actorId) {
-        filter += ` && zendeskActorId = "${actorId}"`;
-    }
-
-    const records = $app.findRecordsByFilter(
-        POCKET_COLLECTION_ZENDESK_TICKETS,
-        filter,
-        "created",
-        20,
-        0
-    );
-
-    return records || [];
-}
-
-/**
- * 
- * @param {string} assignee_id 
- * @returns {string|null}
- */
-function getDiscordIdByAssigneeId(assignee_id) {
-    if (!assignee_id) {
-        $app.logger().info("No assignee_id provided");
-        return null;
-    }
-
-    try {
-        const records = $app.findRecordsByFilter(
-            POCKET_ZENDESKUSER_DISCORDUSER,
-            "zendesk_id = {:assigneeId}",
-            "-created",
-            1,
-            0,
-            { "assigneeId": String(assignee_id) }
-        );
-
-        $app.logger().info("Found records:", "count", records?.length ?? 0);
-
-        if (records && records.length > 0) {
-            const discordId = records[0].get("discord_id");
-            $app.logger().info("Discord ID found:", "discordId", discordId);
-            return discordId ?? null;
-        }
-        return null;
-    } catch (error) {
-        $app.logger().error("Error getting Discord ID from PocketBase:", "error", error);
-        return null;
-    }
-}
-
-/**
- *
  * @param {string} key
  * @returns {string|null}
  */
@@ -508,733 +114,6 @@ function getAdminSetting(key) {
 }
 
 /**
- * Read the Imgur Client-ID from environment variables or admin_settings
- * @returns {string}
- */
-function getImgurClientId() {
-    try {
-        if (typeof process !== 'undefined' && process?.env?.IMGUR_CLIENT_ID) {
-            const val = String(process.env.IMGUR_CLIENT_ID).trim();
-            if (val) return val;
-        }
-    } catch (_) {}
-
-    try {
-        if (typeof $os !== 'undefined' && typeof $os.getenv === 'function') {
-            const val = String($os.getenv('IMGUR_CLIENT_ID') || '').trim();
-            if (val) return val;
-        }
-    } catch (_) {}
-
-    const dbVal = getAdminSetting(POCKET_ADMIN_IMGUR_CLIENT_ID);
-    return dbVal ? String(dbVal).trim() : '';
-}
-
-/**
- * Normalize an Imgur direct image URL to HTTPS
- * @param {string} rawUrl
- * @returns {string}
- */
-function normalizeImgurUrl(rawUrl) {
-    if (!rawUrl || typeof rawUrl !== 'string') return '';
-    return rawUrl.trim().replace(/^http:\/\/i\.imgur\.com\//i, 'https://i.imgur.com/');
-}
-
-/**
- * Validate that a URL is a direct Imgur image link
- * @param {string} rawUrl
- * @returns {boolean}
- */
-function isValidImgurDirectUrl(rawUrl) {
-    const clean = normalizeImgurUrl(rawUrl).split(/[?#]/)[0];
-    return /^https:\/\/i\.imgur\.com\/[A-Za-z0-9]{4,16}\.(jpe?g|png|gif|webp)$/i.test(clean);
-}
-
-/**
- * Resolve stored climb_media.mediaUrl into a renderable HTTPS image URL
- * @param {string} rawUrl
- * @returns {string}
- */
-function resolveClimbMediaUrl(rawUrl) {
-    if (!rawUrl || typeof rawUrl !== 'string') return '';
-    const trimmed = normalizeImgurUrl(rawUrl);
-    if (!trimmed) return '';
-    if (/^https?:\/\//i.test(trimmed)) return trimmed;
-    if (trimmed.startsWith('/')) return `${OPENBETA_MEDIA_BASE_URL}${trimmed}`;
-    return `${OPENBETA_MEDIA_BASE_URL}/${trimmed}`;
-}
-
-/**
- * Parse climb_media uploadTime or created timestamp into epoch milliseconds
- * @param {string} uploadTime
- * @param {string} created
- * @returns {number}
- */
-function parseClimbMediaTimestamp(uploadTime = '', created = '') {
-    const candidates = [uploadTime, created];
-    for (let i = 0; i < candidates.length; i++) {
-        const raw = String(candidates[i] || '').trim();
-        if (!raw) continue;
-        if (/^\d{10,13}$/.test(raw)) {
-            const num = parseInt(raw, 10);
-            return raw.length === 10 ? num * 1000 : num;
-        }
-        const normalized = raw.includes(' ') && !raw.includes('T') ? raw.replace(' ', 'T') : raw;
-        const ms = Date.parse(normalized);
-        if (!isNaN(ms)) return ms;
-    }
-    return 0;
-}
-
-/**
- * Format climb_media timestamp for display
- * @param {string} rawDate
- * @returns {string}
- */
-function formatClimbMediaDate(rawDate) {
-    const ms = parseClimbMediaTimestamp(rawDate, '');
-    if (!ms) return '';
-    try {
-        return new Date(ms).toLocaleDateString('en-US', {
-            year: 'numeric',
-            month: 'short',
-            day: 'numeric'
-        });
-    } catch (_) {
-        return '';
-    }
-}
-
-/**
- * Format a climb_media PocketBase record into a safe view model
- * @param {Record} record
- * @param {string} currentUserId
- * @returns {object|null}
- */
-function formatClimbMediaItem(record, currentUserId = '') {
-    if (!record) return null;
-    const rawUrl = typeof record.getString === 'function' ? record.getString('mediaUrl') : (record.mediaUrl || '');
-    const url = resolveClimbMediaUrl(rawUrl);
-    if (!url) return null;
-
-    const rawOriginal = typeof record.getString === 'function' ? record.getString('originalUrl') : (record.originalUrl || '');
-    let fallbackUrl = resolveClimbMediaUrl(rawOriginal);
-    if (!fallbackUrl && record.entityTags) {
-        try {
-            const tags = typeof record.entityTags === 'string' ? JSON.parse(record.entityTags) : record.entityTags;
-            if (tags && typeof tags === 'object' && !Array.isArray(tags) && tags.originalUrl) {
-                fallbackUrl = resolveClimbMediaUrl(tags.originalUrl);
-            }
-        } catch (_) {}
-    }
-    if (!fallbackUrl) {
-        fallbackUrl = url;
-    }
-
-    const getStr = (field) => (typeof record.getString === 'function' ? record.getString(field) : (record[field] || ''));
-    const getIntVal = (field) => (typeof record.getInt === 'function' ? record.getInt(field) : (parseInt(record[field], 10) || 0));
-
-    const uploadTimeRaw = getStr('uploadTime');
-    const createdRaw = getStr('created');
-    const ownerId = getStr('user');
-
-    return {
-        id: record.id,
-        url,
-        fallbackUrl,
-        originalUrl: fallbackUrl,
-        width: getIntVal('width'),
-        height: getIntVal('height'),
-        format: getStr('format'),
-        size: getIntVal('size'),
-        username: getStr('username'),
-        uploadTime: formatClimbMediaDate(uploadTimeRaw || createdRaw),
-        sortTimestamp: parseClimbMediaTimestamp(uploadTimeRaw, createdRaw),
-        canDelete: Boolean(currentUserId && ownerId && ownerId === currentUserId)
-    };
-}
-
-/**
- * Upload an image URL directly to Imgur anonymously via Client-ID
- * @param {string} imageUrl
- * @param {string} title
- * @param {string} clientId
- * @returns {{ ok: boolean, status: number, error?: string, link?: string }}
- */
-function uploadImageUrlToImgur(imageUrl, title = '', clientId = '') {
-    const resolvedClientId = (clientId || getImgurClientId() || '').trim();
-    if (!resolvedClientId) {
-        return {
-            ok: false,
-            status: 503,
-            error: 'Imgur upload is not configured. Set IMGUR_CLIENT_ID in .env or admin_settings.'
-        };
-    }
-
-    const rawUrl = String(imageUrl || '').trim();
-    if (!rawUrl) {
-        return { ok: false, status: 400, error: 'Image URL is required.' };
-    }
-
-    if (typeof $http === 'undefined' || !$http.send) {
-        return { ok: false, status: 500, error: 'HTTP client is unavailable.' };
-    }
-
-    try {
-        const bodyParts = [
-            `image=${encodeURIComponent(rawUrl)}`,
-            'type=url'
-        ];
-        if (title) {
-            bodyParts.push(`title=${encodeURIComponent(String(title).slice(0, 120))}`);
-        }
-
-        const res = $http.send({
-            url: IMGUR_UPLOAD_ENDPOINT,
-            method: 'POST',
-            headers: {
-                Accept: 'application/json',
-                'Content-Type': 'application/x-www-form-urlencoded',
-                'User-Agent': 'WikiBloc/1.0',
-                Authorization: `Client-ID ${resolvedClientId}`
-            },
-            body: bodyParts.join('&'),
-            timeout: 25
-        });
-
-        let json = null;
-        try {
-            json = typeof res.json === 'object' && res.json !== null ? res.json : JSON.parse(res.raw || '{}');
-        } catch (_) {
-            json = null;
-        }
-
-        if (!res || res.statusCode < 200 || res.statusCode >= 300 || !json?.success || !json?.data?.link) {
-            const errMsg = json?.data?.error?.message || json?.data?.error || `Imgur upload failed (${res?.statusCode || 'network error'}).`;
-            return {
-                ok: false,
-                status: res?.statusCode || 500,
-                error: errMsg
-            };
-        }
-
-        let link = String(json.data.link);
-        if (link.startsWith('http://')) {
-            link = 'https://' + link.slice(7);
-        }
-
-        return {
-            ok: true,
-            status: res.statusCode,
-            link,
-            id: json.data.id || '',
-            width: json.data.width || 0,
-            height: json.data.height || 0,
-            size: json.data.size || 0
-        };
-    } catch (err) {
-        return {
-            ok: false,
-            status: 500,
-            error: err?.message || String(err)
-        };
-    }
-}
-
-/**
- * Upload a base64 image string to Imgur anonymously via Client-ID (server fallback)
- * @param {string} base64Input
- * @param {string} title
- * @param {string} clientId
- * @returns {{ ok: boolean, status: number, error?: string, data?: object }}
- */
-function uploadBase64ToImgur(base64Input, title = '', clientId = '') {
-    const resolvedClientId = (clientId || getImgurClientId() || '').trim();
-    if (!resolvedClientId) {
-        return {
-            ok: false,
-            status: 503,
-            error: 'Imgur upload is not configured. Set IMGUR_CLIENT_ID in .env or admin_settings.'
-        };
-    }
-
-    const stripped = String(base64Input || '')
-        .trim()
-        .replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
-    if (!stripped) {
-        return { ok: false, status: 400, error: 'Image data is required.' };
-    }
-
-    // ~20 MB binary image limit (~27.5 MB base64 string)
-    if (stripped.length > 28000000) {
-        return { ok: false, status: 413, error: 'Image is too large. Maximum size is 20 MB.' };
-    }
-
-    if (typeof $http === 'undefined' || !$http.send) {
-        return { ok: false, status: 500, error: 'HTTP client is unavailable.' };
-    }
-
-    try {
-        const payload = {
-            image: stripped,
-            type: 'base64'
-        };
-        if (title) {
-            payload.title = String(title).slice(0, 120);
-        }
-
-        const res = $http.send({
-            url: IMGUR_UPLOAD_ENDPOINT,
-            method: 'POST',
-            headers: {
-                Accept: 'application/json',
-                'Content-Type': 'application/json',
-                'User-Agent': 'WikiBloc/1.0',
-                Authorization: `Client-ID ${resolvedClientId}`
-            },
-            body: JSON.stringify(payload),
-            timeout: 30
-        });
-
-        let json = null;
-        try {
-            json = typeof res.json === 'object' && res.json !== null ? res.json : JSON.parse(res.raw || '{}');
-        } catch (_) {
-            json = null;
-        }
-
-        if (!res || res.statusCode < 200 || res.statusCode >= 300 || !json?.success || !json?.data?.link) {
-            const errMsg = json?.data?.error?.message || json?.data?.error || `Imgur upload failed (${res?.statusCode || 'network error'}).`;
-            return {
-                ok: false,
-                status: res?.statusCode >= 400 && res?.statusCode < 600 ? res.statusCode : 502,
-                error: String(errMsg)
-            };
-        }
-
-        const imgData = json.data;
-        const mimeType = String(imgData.type || '');
-        const format = mimeType.includes('/') ? mimeType.split('/')[1] : '';
-        return {
-            ok: true,
-            status: 200,
-            data: {
-                mediaUrl: normalizeImgurUrl(imgData.link),
-                width: parseInt(imgData.width, 10) || 0,
-                height: parseInt(imgData.height, 10) || 0,
-                size: parseInt(imgData.size, 10) || 0,
-                format,
-                imgurId: String(imgData.id || '')
-            }
-        };
-    } catch (err) {
-        return {
-            ok: false,
-            status: 502,
-            error: err?.message || 'Failed to upload image to Imgur.'
-        };
-    }
-}
-
-/**
- *
- * @returns {string} discord bot token
- */
-function getDiscordBotToken() {
-    const envToken = process?.env?.DISCORD_BOT_TOKEN;
-    const envTokenTrimmed = envToken ? envToken.trim() : "";
-    if (envTokenTrimmed) {
-        return envTokenTrimmed;
-    }
-    const dbToken = getAdminSetting(POCKET_ADMIN_DISCORD_BOT_TOKEN);
-    return dbToken ? dbToken.trim() : null;
-}
-
-
-
-/**
-    * Send Discord message using external API endpoint
-    * @param {string} message - The message to send
-    * @param {string} userId - Discord user ID
-    */
-function sendDiscordMessage2(message, userId = DISCORD_ID_JUSTIN) {
-    const payload = {
-        userId,
-        message,
-    };
-    try {
-        const res = $http.send({
-            url: DISCORD_API_ENDPOINT,
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-            },
-            body: JSON.stringify(payload),
-        });
-
-        const status = res?.status ?? res?.statusCode ?? 0;
-        const rawBody = res?.raw ?? res?.body;
-        const text = typeof rawBody === "string" ? rawBody : String(rawBody ?? "");
-        $app.logger().info("sendDiscordMessage2 response:", "status", status, "body", text);
-
-        if (status !== 200) {
-            $app.logger().warn("sendDiscordMessage2 failed, falling back to sendDiscordMessage");
-            const result = sendDiscordMessage(message, userId);
-            if (!result?.ok) {
-                $app.logger().error("Direct Discord send failed:", "error", result?.error, "diagnostics", JSON.stringify(result?.diagnostics ?? {}));
-            } else {
-                $app.logger().info("Direct Discord send succeeded");
-            }
-        }
-    } catch (error) {
-        $app.logger().error("Error sending Discord message via proxy:", "error", error);
-        $app.logger().warn("sendDiscordMessage2 threw, falling back to sendDiscordMessage");
-        const result = sendDiscordMessage(message, userId);
-        if (!result?.ok) {
-            $app.logger().error("Direct Discord send failed:", "error", result?.error, "diagnostics", JSON.stringify(result?.diagnostics ?? {}));
-        } else {
-            $app.logger().info("Direct Discord send succeeded");
-        }
-    }
-}
-
-
-
-/**
- *
- * @param {string} message
- * @param {string} userId
- */
-function sendDiscordMessage(message, userId = DISCORD_ID_JUSTIN) {
-    const token = getDiscordBotToken();
-    if (!token) {
-        return { ok: false, error: 'Missing Discord bot token', diagnostics: {} };
-    }
-
-    // Small internal helpers
-    const decodeBody = (raw) => {
-        if (raw == null) return '';
-        if (typeof raw === 'string') return raw;
-        if (raw instanceof Uint8Array) { try { return new TextDecoder().decode(raw); } catch { return ''; } }
-        if (Array.isArray(raw)) { try { return new TextDecoder().decode(Uint8Array.from(raw)); } catch { return raw.map(n => String.fromCharCode(n)).join(''); } }
-        return '';
-    };
-    const parseJson = (raw) => {
-        const txt = decodeBody(raw);
-        if (!txt.trim()) return null;
-        try { return JSON.parse(txt); } catch (err) { return { _raw: txt.slice(0, 300), _parseError: err.message }; }
-    };
-    const readStatus = (res) => res?.status ?? res?.statusCode ?? res?.code ?? null;
-    const mkError = (phase, status, extra) => `${phase} failed: ${extra || ('HTTP ' + status)}`;
-
-    const diagnostics = {};
-    try {
-        // 1. Create DM channel
-        const dmRes = $http.send({
-            url: 'https://discord.com/api/v10/users/@me/channels',
-            method: 'POST',
-            headers: { Authorization: 'Bot ' + token, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ recipient_id: userId })
-        });
-        const dmStatus = readStatus(dmRes);
-        const dmJson = parseJson(dmRes.body);
-        diagnostics.dm = {
-            status: dmStatus,
-            keys: Object.keys(dmRes || {}),
-            preview: decodeBody(dmRes.body).slice(0, 120),
-            parsedHasId: !!dmJson?.id,
-            parseError: dmJson?._parseError
-        };
-        const dmOk = (dmStatus === 200) || (!dmStatus && dmJson?.id);
-        if (!dmOk) {
-            const reason = dmStatus === 401 ? 'unauthorized (token)' : dmStatus === 403 ? 'forbidden (privacy / no mutual server)' : dmStatus === 429 ? 'rate limited' : 'HTTP ' + dmStatus;
-            return { ok: false, error: mkError('channel create', dmStatus, reason), diagnostics };
-        }
-        if (!dmJson || dmJson._parseError || !dmJson.id) {
-            return { ok: false, error: 'channel create parse error', diagnostics };
-        }
-
-        // 2. Send message
-        const msgRes = $http.send({
-            url: `https://discord.com/api/v10/channels/${dmJson.id}/messages`,
-            method: 'POST',
-            headers: { Authorization: 'Bot ' + token, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ content: message })
-        });
-        const msgStatus = readStatus(msgRes);
-        const msgJson = parseJson(msgRes.body);
-        diagnostics.send = {
-            status: msgStatus,
-            keys: Object.keys(msgRes || {}),
-            preview: decodeBody(msgRes.body).slice(0, 120),
-            parsedHasId: !!msgJson?.id,
-            parseError: msgJson?._parseError
-        };
-        const msgOk = (msgStatus === 200) || (!msgStatus && (msgJson?.id || msgJson?.message?.id));
-        if (!msgOk) {
-            const reason = msgStatus === 401 ? 'unauthorized (scope)' : msgStatus === 403 ? 'forbidden (channel)' : msgStatus === 429 ? 'rate limited' : 'HTTP ' + msgStatus;
-            return { ok: false, error: mkError('message send', msgStatus, reason), diagnostics };
-        }
-        if (!msgJson || msgJson._parseError) {
-            return { ok: false, error: 'message parse error', diagnostics };
-        }
-
-        return { ok: true, channel: dmJson, message: msgJson, diagnostics };
-    } catch (err) {
-        return { ok: false, error: err?.message || String(err), diagnostics };
-    }
-}
-
-/**
- * 
- * @param {string | int} id 
- * returns {string | null}
- */
-function getOrganizationById(id) {
-    if (!id) {
-        return null;
-    }
-
-    let record = new Record();
-    try {
-        $app.recordQuery(POCKET_COLLECTION_ZENDESK_ORGANIZATIONS)
-            .andWhere($dbx.hashExp({ organizationId: id }))
-            .limit(1)
-            .one(record);
-
-        // check if record has data
-        if (!record || !record.get("id")) {
-            return null;
-        }
-
-        return record.get("shortHand") ?? null;
-    } catch (err) {
-        $app.logger().error("Error getting organization:", "error", err);
-        return null;
-    }
-}
-
-
-function generateNormalTicketMessage(data) {
-    organizationName = getOrganizationName(data) ?? "Updated"
-    const title = getTicketTitle(data);
-    const id = getTicketId(data);
-    const url = getZendeskUrl(data);
-    if (url && id && title) {
-        return ` ${organizationName} | ${id}: [${title}](${url})`;
-    }
-    else {
-        return `Your ticket has been updated: ${url ?? 'No URL available'}`;
-    }
-}
-
-function generateSlaBreachingSoonMessage(data) {
-    const organizationName = `Check SLA ${getOrganizationName(data)}` ?? "Check SLA";
-    const title = getTicketTitle(data);
-    const id = getTicketId(data);
-    const url = getZendeskUrl(data);
-    if (url && id && title) {
-        return ` ${organizationName} | ${id}: [${title}](${url})`;
-    }
-    else {
-        return `SLA breaching soon: ${url ?? 'No URL available'}`;
-    }
-}
-
-/**
- * 
- * @param {Object} data 
- */
-function getOrganizationName(data) {
-    const body = privateGetBody(data);
-    const id = body?.detail?.organization_id ?? body?.organization_id ?? null;
-    return getOrganizationById(id);
-}
-
-function getDiscordIdfromData(data) {
-    const assigneeId = getAssigneeId(data);
-    if (!assigneeId) {
-        $app.logger().error(`Error getting assigneeId from Data in PocketBase:`, "error");
-        return null;
-    }
-
-    try {
-        discordId = getDiscordIdByAssigneeId(assigneeId);
-    } catch (error) {
-        $app.logger().error(`2: Error getting Discord ID for assignee: ${assigneeId} from PocketBase:`, "error", error);
-    }
-
-    if (!discordId) {
-        return null;
-    }
-
-    return discordId;
-}
-
-function isTicketCreated(data) {
-    const body = privateGetBody(data);
-    return body?.type === ZENDESK_TICKET_CREATED;
-}
-
-/**
- * Sanitize search terms to prevent tracking sensitive data, credentials, URLs, or malicious payloads
- * @param {string} term 
- * @returns {string}
- */
-function sanitizeSearchTerm(term) {
-    if (!term || typeof term !== 'string') return '';
-    let clean = term.trim().replace(/<[^>]*>/g, '');
-    if (/@|\b(https?|ftp|file):\/\/|password|token|secret/i.test(clean)) {
-        return '';
-    }
-    return clean.slice(0, 100);
-}
-
-/**
- * Send an event to Google Analytics 4 Measurement Protocol from the server
- * @param {string} eventName 
- * @param {Object} eventParams 
- * @param {Object|null} req 
- */
-function trackGAEvent(eventName, eventParams = {}, req = null) {
-    try {
-        const { GA_MEASUREMENT_ID } = require(`${__hooks}/pages/utils/constants.js`);
-        const measurementId = GA_MEASUREMENT_ID || 'G-6P8M4DJNQL';
-
-        let clientId = 'pb_server_client';
-        if (req) {
-            try {
-                const cookies = extractCookiesMap(req);
-                if (cookies && cookies._ga) {
-                    const gaVal = cookies._ga.value || cookies._ga;
-                    const parts = String(gaVal).split('.');
-                    if (parts.length >= 4) {
-                        clientId = parts.slice(2).join('.');
-                    }
-                }
-            } catch (_) { }
-        }
-
-        const url = `https://www.google-analytics.com/mp/collect?measurement_id=${measurementId}`;
-        const payload = {
-            client_id: clientId,
-            events: [{
-                name: eventName,
-                params: Object.assign({}, eventParams, {
-                    anonymize_ip: true,
-                    allow_google_signals: false
-                })
-            }]
-        };
-
-        const sendRequest = () => {
-            try {
-                if (typeof $http !== 'undefined' && $http.send) {
-                    $http.send({
-                        url: url,
-                        method: 'POST',
-                        body: JSON.stringify(payload),
-                        headers: {
-                            'Content-Type': 'application/json'
-                        },
-                        timeout: 1
-                    });
-                }
-            } catch (err) {
-                if (typeof $app !== 'undefined' && $app.logger) {
-                    $app.logger().error('Failed to send GA event from backend', 'error', err);
-                }
-            }
-        };
-
-        if (typeof setTimeout === 'function') {
-            setTimeout(sendRequest, 0);
-        } else {
-            sendRequest();
-        }
-    } catch (err) {
-        if (typeof $app !== 'undefined' && $app.logger) {
-            $app.logger().error('Failed to prepare GA event tracking', 'error', err);
-        }
-    }
-}
-
-/**
- * Sanitizes iframe video tags in HTML string to use youtube-nocookie, preserve aspect ratios,
- * and ensure responsive scaling on mobile viewports.
- * @param {string} s - HTML content
- * @returns {string}
- */
-function toNoCookie(s) {
-    if (!s || typeof s !== 'string') return '';
-    return s
-        .replace(/https?:\/\/(www\.)?youtube\.com\/embed\//g, 'https://www.youtube-nocookie.com/embed/')
-        .replace(/<iframe([^>]*?)>/gi, (match, attrs) => {
-            const isYT = /youtube(-nocookie)?\.com\/embed\//.test(match);
-            if (!isYT) return match;
-
-            let cleanAttrs = attrs.replace(/\s+sandbox="[^"]*"/gi, '');
-
-            const wMatch = cleanAttrs.match(/\bwidth=["']?(\d+)/i);
-            const hMatch = cleanAttrs.match(/\bheight=["']?(\d+)/i);
-            const width = wMatch ? parseInt(wMatch[1], 10) : null;
-            const height = hMatch ? parseInt(hMatch[1], 10) : null;
-
-            let isVertical = false;
-            let aspectRatio = '16 / 9';
-            if (width && height && height > width) {
-                isVertical = true;
-                aspectRatio = `${width} / ${height}`;
-            } else if (width && height) {
-                aspectRatio = `${width} / ${height}`;
-            }
-
-            if (!/\btitle=/i.test(cleanAttrs)) {
-                cleanAttrs = ' title="YouTube video player"' + cleanAttrs;
-            }
-            if (!/\ballow=/i.test(cleanAttrs)) {
-                cleanAttrs += ' allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"';
-            }
-            if (!/\ballowfullscreen\b/i.test(cleanAttrs)) {
-                cleanAttrs += ' allowfullscreen';
-            }
-            if (!/\bloading=/i.test(cleanAttrs)) {
-                cleanAttrs += ' loading="lazy"';
-            }
-
-            // Extract existing style
-            const styleMatch = cleanAttrs.match(/\bstyle=["']([^"']*)["']/i);
-            let styleContent = styleMatch ? styleMatch[1].trim() : '';
-            if (styleContent && !styleContent.endsWith(';')) styleContent += ';';
-
-            // Strip conflicting width/height/max-width/display/aspect-ratio/margin from existing inline style
-            styleContent = styleContent
-                .replace(/(?:^|;)\s*display:[^;]+;?/gi, ';')
-                .replace(/(?:^|;)\s*margin-left:[^;]+;?/gi, ';')
-                .replace(/(?:^|;)\s*margin-right:[^;]+;?/gi, ';')
-                .replace(/(?:^|;)\s*max-width:[^;]+;?/gi, ';')
-                .replace(/(?:^|;)\s*width:[^;]+;?/gi, ';')
-                .replace(/(?:^|;)\s*height:[^;]+;?/gi, ';')
-                .replace(/(?:^|;)\s*aspect-ratio:[^;]+;?/gi, ';')
-                .replace(/;+/g, ';')
-                .trim();
-            if (styleContent.startsWith(';')) styleContent = styleContent.slice(1).trim();
-
-            const maxWidthVal = isVertical ? `min(100%, ${width || 400}px)` : '100%';
-            const responsiveStyles = `max-width: ${maxWidthVal}; width: 100%; height: auto; aspect-ratio: ${aspectRatio}; display: block; margin-left: auto; margin-right: auto;`;
-            const finalStyle = styleContent ? `${styleContent} ${responsiveStyles}` : responsiveStyles;
-
-            if (styleMatch) {
-                cleanAttrs = cleanAttrs.replace(/\bstyle=["'][^"']*["']/i, `style="${finalStyle}"`);
-            } else {
-                cleanAttrs += ` style="${finalStyle}"`;
-            }
-
-            return `<iframe${cleanAttrs}>`;
-        });
-}
-
-/**
  * Helper to update an existing metadata entry or append a new one
  */
 function setOrUpdateMeta(metadata, name, content) {
@@ -1248,358 +127,40 @@ function setOrUpdateMeta(metadata, name, content) {
 }
 
 /**
- * Clean HTML for card previews and meta descriptions:
- * - Removes leading bold titles/subheadings (e.g. <strong>Title:</strong> or <b>...</b> or <h1>..<h6>)
- * - Strips HTML tags
- * - Decodes HTML entities (&nbsp;, &amp;, &lt;, &gt;, etc.)
- * - Normalizes whitespace
- * @param {string} html 
- * @returns {string}
+ * Apply standard SEO, OpenGraph, and Twitter Card metadata for a page.
+ * @param {Array} metadata
+ * @param {{ title?: string, description?: string, url?: string, image?: string, robots?: string }} opts
  */
-function extractPreviewText(html) {
-    if (!html || typeof html !== 'string') return '';
+function applyPageMetadata(metadata, opts = {}) {
+    if (!metadata || !Array.isArray(metadata)) return;
+    const { title, description, url, image, robots } = opts;
 
-    let clean = html;
-
-    // Strip multiple leading headers or leading bold elements at the start of content
-    let prev = '';
-    while (clean !== prev) {
-        prev = clean;
-        // Remove leading heading tags (h1-h6) at start
-        clean = clean.replace(/^\s*<h[1-6][^>]*>[\s\S]*?<\/h[1-6]>/gi, '');
-        // Remove leading <strong> or <b> tags (and optional trailing colon) at start, whether standalone or inside a leading <p>
-        clean = clean.replace(/^\s*(?:<p[^>]*>\s*)?(?:<strong[^>]*>[\s\S]*?<\/strong>|<b[^>]*>[\s\S]*?<\/b>)\s*:?\s*/gi, '');
+    if (title) {
+        setOrUpdateMeta(metadata, 'title', title);
+        setOrUpdateMeta(metadata, 'og:title', title);
+        setOrUpdateMeta(metadata, 'twitter:title', title);
     }
-
-    // Strip remaining HTML tags
-    clean = clean.replace(/<[^>]*>/g, '');
-
-    // Strip Markdown images, links, headings, emphasis, and code markers
-    clean = clean
-        .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
-        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-        .replace(/(?:^|\n)\s*#{1,6}\s+/g, ' ')
-        .replace(/(\*\*\*|___|\*\*|__|~~|`)/g, '')
-        .replace(/(?:^|[\s([{>"'])\*([^*\n]+)\*(?=$|[\s.,!?:;)\]}<"'])/g, ' $1')
-        .replace(/(?:^|[\s([{>"'])_([^_\n]+)_(?=$|[\s.,!?:;)\]}<"'])/g, ' $1');
-
-    // Replace HTML entities
-    clean = clean
-        .replace(/&nbsp;/gi, ' ')
-        .replace(/&#160;/g, ' ')
-        .replace(/&amp;/gi, '&')
-        .replace(/&lt;/gi, '<')
-        .replace(/&gt;/gi, '>')
-        .replace(/&quot;/gi, '"')
-        .replace(/&#39;/g, "'")
-        .replace(/&[a-z0-9#]+;/gi, ' ');
-
-    // Normalize whitespace
-    return clean.replace(/\s+/g, ' ').trim();
-}
-
-/**
- * Escape raw text for safe HTML interpolation
- * @param {string} str
- * @returns {string}
- */
-function escapeHtml(str) {
-    if (!str || typeof str !== 'string') return '';
-    return str
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-}
-
-/**
- * Resolve OpenBeta / relative markdown link URLs to canonical internal routes where possible
- * @param {string} rawHref
- * @returns {{ href: string, isExternal: boolean }}
- */
-function resolveMarkdownHref(rawHref) {
-    if (!rawHref || typeof rawHref !== 'string') {
-        return { href: '#', isExternal: false };
+    if (description) {
+        setOrUpdateMeta(metadata, 'description', description);
+        setOrUpdateMeta(metadata, 'og:description', description);
+        setOrUpdateMeta(metadata, 'twitter:description', description);
     }
-    const cleanHref = rawHref.trim().replace(/&amp;/g, '&');
-    if (!cleanHref || /^(?:javascript|data|vbscript):/i.test(cleanHref)) {
-        return { href: '#', isExternal: false };
+    if (url) {
+        setOrUpdateMeta(metadata, 'url', url);
+        setOrUpdateMeta(metadata, 'og:url', url);
+        setOrUpdateMeta(metadata, 'twitter:url', url);
     }
-
-    const { getAreaByUuid, getClimbByUuid } = require(`${__hooks}/pages/utils/pocket.js`);
-
-    // Match OpenBeta or relative area/crag links: ../<uuid>, /area/<uuid>, /crag/<uuid>, https://openbeta.io/crag/<uuid>, etc.
-    const areaMatch = cleanHref.match(
-        /^(?:https?:\/\/(?:www\.)?openbeta\.io)?(?:\/?(?:\.\.\/|\.\/)*(?:area|crag)s?\/|(?:\.\.\/|\.\/)+)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/[a-z0-9-]*)?\/?$/i
-    );
-    if (areaMatch) {
-        const targetUuid = areaMatch[1];
-        try {
-            const areaRec = getAreaByUuid(targetUuid);
-            if (areaRec) {
-                return {
-                    href: buildAreaUrl(areaRec.id, areaRec.getString('name')),
-                    isExternal: false
-                };
-            }
-        } catch (_) {}
-        return {
-            href: `/area/${targetUuid}`,
-            isExternal: false
-        };
-    }
-
-    // Match OpenBeta or relative climb links: /climb/<uuid>, /climbs/<uuid>, https://openbeta.io/climbs/<uuid>, etc.
-    const climbMatch = cleanHref.match(
-        /^(?:https?:\/\/(?:www\.)?openbeta\.io)?(?:\/?(?:\.\.\/|\.\/)*climbs?\/)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/[a-z0-9-]*)?\/?$/i
-    );
-    if (climbMatch) {
-        const climbUuid = climbMatch[1];
-        try {
-            const climbRec = getClimbByUuid(climbUuid);
-            if (climbRec) {
-                return {
-                    href: buildClimbUrl(climbRec.id, climbRec.getString('name')),
-                    isExternal: false
-                };
-            }
-        } catch (_) {}
-        return {
-            href: `/climb/${climbUuid}`,
-            isExternal: false
-        };
-    }
-
-    if (cleanHref.startsWith('/') || cleanHref.startsWith('#')) {
-        return { href: cleanHref, isExternal: false };
-    }
-
-    if (/^(?:https?:\/\/|mailto:)/i.test(cleanHref)) {
-        return { href: cleanHref, isExternal: true };
-    }
-
-    return { href: cleanHref, isExternal: true };
-}
-
-/**
- * Apply bold, italic, and strikethrough formatting to an already HTML-escaped string
- * @param {string} escapedStr
- * @returns {string}
- */
-function formatInlineMarkdownText(escapedStr) {
-    if (!escapedStr) return '';
-    return escapedStr
-        .replace(/\*\*\*([^*]+)\*\*\*/g, '<strong class="font-semibold text-base-content"><em class="italic">$1</em></strong>')
-        .replace(/___([^_]+)___/g, '<strong class="font-semibold text-base-content"><em class="italic">$1</em></strong>')
-        .replace(/\*\*([^*]+)\*\*/g, '<strong class="font-semibold text-base-content">$1</strong>')
-        .replace(/__([^_]+)__/g, '<strong class="font-semibold text-base-content">$1</strong>')
-        .replace(/~~([^~]+)~~/g, '<del>$1</del>')
-        .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em class="italic">$2</em>')
-        .replace(/(^|[\s([{&]|&quot;|&#39;)_([^_\n]+)_(?=$|[\s.,!?:;)\]}&]|&quot;|&#39;)/g, '$1<em class="italic">$2</em>');
-}
-
-/**
- * Render inline Markdown (code spans, images, links, bare URLs, bold, italic, strikethrough) safely to HTML
- * @param {string} rawLine
- * @returns {string}
- */
-function renderInlineMarkdown(rawLine) {
-    if (!rawLine || typeof rawLine !== 'string') return '';
-
-    const tokens = [];
-    const stash = (html) => {
-        const idx = tokens.length;
-        tokens.push(html);
-        return `\u0000MDTOK_${idx}_\u0000`;
-    };
-
-    let working = rawLine;
-
-    // 1. Inline code spans: `code`
-    working = working.replace(/`([^`\n]+)`/g, (_, code) =>
-        stash(
-            `<code class="px-1.5 py-0.5 rounded bg-base-100/80 border border-base-content/15 font-mono text-xs text-accent">${escapeHtml(code)}</code>`
-        )
-    );
-
-    // 2. Markdown images: ![alt](url)
-    working = working.replace(/!\[([^\]]*)\]\(((?:[^()\s]+|\([^()\s]*\))+)\)/g, (_, alt, rawUrl) => {
-        const resolved = resolveMarkdownHref(rawUrl);
-        return stash(
-            `<img src="${escapeHtml(resolved.href)}" alt="${escapeHtml(alt)}" class="rounded-lg max-h-80 my-2 border border-base-content/10" loading="lazy" />`
-        );
-    });
-
-    // 3. Markdown links: [label](url)
-    working = working.replace(/\[([^\]]+)\]\(((?:[^()\s]+|\([^()\s]*\))+)\)/g, (_, label, rawUrl) => {
-        const resolved = resolveMarkdownHref(rawUrl);
-        const escapedLabel = formatInlineMarkdownText(escapeHtml(label));
-        const targetAttrs = resolved.isExternal ? ' target="_blank" rel="noopener noreferrer"' : '';
-        return stash(
-            `<a href="${escapeHtml(resolved.href)}"${targetAttrs} class="text-accent hover:underline font-medium">${escapedLabel}</a>`
-        );
-    });
-
-    // 4. Bare URLs: https://... or http://...
-    working = working.replace(/https?:\/\/[^\s<>"')\]]+/gi, (matchedUrl) => {
-        let cleanUrl = matchedUrl;
-        let trailing = '';
-        const trailMatch = cleanUrl.match(/([.,;:!?]+)$/);
-        if (trailMatch) {
-            trailing = trailMatch[1];
-            cleanUrl = cleanUrl.slice(0, -trailing.length);
-        }
-        const resolved = resolveMarkdownHref(cleanUrl);
-        const targetAttrs = resolved.isExternal ? ' target="_blank" rel="noopener noreferrer"' : '';
-        return (
-            stash(
-                `<a href="${escapeHtml(resolved.href)}"${targetAttrs} class="text-accent hover:underline break-all">${escapeHtml(cleanUrl)}</a>`
-            ) + trailing
-        );
-    });
-
-    // 5. Escape remaining plain text and format bold/italic/strikethrough
-    let formatted = formatInlineMarkdownText(escapeHtml(working));
-
-    // 6. Restore stashed HTML tokens (including any nested inline code tokens inside link labels)
-    let prev = '';
-    while (formatted !== prev && formatted.includes('\u0000MDTOK_')) {
-        prev = formatted;
-        formatted = formatted.replace(/\u0000MDTOK_(\d+)_\u0000/g, (_, idx) => tokens[Number(idx)] || '');
-    }
-
-    return formatted;
-}
-
-/**
- * Render block and inline Markdown to safe, styled HTML for area/climb descriptions, locations, and beta
- * @param {string} markdownText
- * @param {{ inline?: boolean }} [options]
- * @returns {string}
- */
-function renderMarkdown(markdownText, options = {}) {
-    if (!markdownText || typeof markdownText !== 'string') return '';
-    const normalized = markdownText.replace(/\r\n?/g, '\n').trim();
-    if (!normalized) return '';
-
-    if (options.inline && !normalized.includes('\n') && !/^\s*(?:#{1,6}\s+|[-*+]\s+|\d+\.\s+)/.test(normalized)) {
-        return renderInlineMarkdown(normalized);
-    }
-
-    const lines = normalized.split('\n');
-    const blocks = [];
-    let i = 0;
-
-    while (i < lines.length) {
-        const line = lines[i];
-        const trimmed = line.trim();
-
-        // Skip empty lines
-        if (!trimmed) {
-            i++;
-            continue;
-        }
-
-        // Fenced code block: ```
-        if (trimmed.startsWith('```')) {
-            const codeLines = [];
-            i++;
-            while (i < lines.length && !lines[i].trim().startsWith('```')) {
-                codeLines.push(lines[i]);
-                i++;
-            }
-            if (i < lines.length) i++;
-            blocks.push(
-                `<pre class="p-3 rounded-xl bg-base-100/80 border border-base-content/15 font-mono text-xs overflow-x-auto my-2"><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`
-            );
-            continue;
-        }
-
-        // Horizontal rule: ---, ***, ___
-        if (/^(?:[-]{3,}|[*]{3,}|[_]{3,})$/.test(trimmed)) {
-            blocks.push('<hr class="my-3 border-t border-base-content/20" />');
-            i++;
-            continue;
-        }
-
-        // ATX Headings: # through ###### (requires space after # so "#5 cam" is not treated as a heading)
-        const headingMatch = trimmed.match(/^(#{1,6})\s+(.+?)\s*#*$/);
-        if (headingMatch) {
-            const level = headingMatch[1].length;
-            const headingContent = renderInlineMarkdown(headingMatch[2]);
-            const headingClasses = {
-                1: 'text-lg font-bold text-secondary mt-4 mb-1.5 first:mt-0',
-                2: 'text-base font-bold text-secondary mt-4 mb-1.5 first:mt-0',
-                3: 'text-sm font-bold text-secondary mt-3.5 mb-1 first:mt-0',
-                4: 'text-xs font-bold uppercase tracking-wider text-secondary mt-3.5 mb-1 first:mt-0',
-                5: 'text-xs font-semibold uppercase tracking-wider text-secondary/90 mt-3 mb-1 first:mt-0',
-                6: 'text-xs font-semibold text-base-content/80 mt-2.5 mb-1 first:mt-0'
-            };
-            const tag = `h${Math.min(Math.max(level, 2), 6)}`;
-            blocks.push(`<${tag} class="${headingClasses[level] || headingClasses[4]}">${headingContent}</${tag}>`);
-            i++;
-            continue;
-        }
-
-        // Blockquote: > ...
-        if (/^>\s?/.test(trimmed)) {
-            const quoteLines = [];
-            while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
-                quoteLines.push(lines[i].trim().replace(/^>\s?/, ''));
-                i++;
-            }
-            blocks.push(
-                `<blockquote class="border-l-2 border-accent/60 pl-3 italic text-base-content/80 my-2">${quoteLines.map(renderInlineMarkdown).join('<br />')}</blockquote>`
-            );
-            continue;
-        }
-
-        // Unordered list: * item, - item, + item
-        if (/^[-*+]\s+/.test(trimmed)) {
-            const items = [];
-            while (i < lines.length && /^[-*+]\s+/.test(lines[i].trim())) {
-                const itemText = lines[i].trim().replace(/^[-*+]\s+/, '');
-                items.push(`<li>${renderInlineMarkdown(itemText)}</li>`);
-                i++;
-            }
-            blocks.push(`<ul class="list-disc pl-5 space-y-1 my-2">${items.join('')}</ul>`);
-            continue;
-        }
-
-        // Ordered list: 1. item, 2. item
-        if (/^\d+\.\s+/.test(trimmed)) {
-            const items = [];
-            while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
-                const itemText = lines[i].trim().replace(/^\d+\.\s+/, '');
-                items.push(`<li>${renderInlineMarkdown(itemText)}</li>`);
-                i++;
-            }
-            blocks.push(`<ol class="list-decimal pl-5 space-y-1 my-2">${items.join('')}</ol>`);
-            continue;
-        }
-
-        // Standard paragraph: collect consecutive non-blank, non-block-starter lines
-        const paraLines = [];
-        while (
-            i < lines.length &&
-            lines[i].trim() !== '' &&
-            !lines[i].trim().startsWith('```') &&
-            !/^(?:[-]{3,}|[*]{3,}|[_]{3,})$/.test(lines[i].trim()) &&
-            !/^#{1,6}\s+/.test(lines[i].trim()) &&
-            !/^>\s?/.test(lines[i].trim()) &&
-            !/^[-*+]\s+/.test(lines[i].trim()) &&
-            !/^\d+\.\s+/.test(lines[i].trim())
-        ) {
-            paraLines.push(renderInlineMarkdown(lines[i].trim()));
-            i++;
-        }
-        if (paraLines.length > 0) {
-            blocks.push(`<p class="leading-relaxed">${paraLines.join('<br />')}</p>`);
+    if (image) {
+        setOrUpdateMeta(metadata, 'og:image', image);
+        setOrUpdateMeta(metadata, 'og:image:secure_url', image);
+        setOrUpdateMeta(metadata, 'twitter:image', image);
+        if (title) {
+            setOrUpdateMeta(metadata, 'og:image:alt', title);
         }
     }
-
-    return blocks.join('\n');
+    if (robots) {
+        setOrUpdateMeta(metadata, 'robots', robots);
+    }
 }
 
 /**
@@ -1687,27 +248,15 @@ function getAuthenticatedUser(reqOrEvent) {
         if (!record) {
             const cookiesMap = extractCookiesMap(reqOrEvent);
             const rawCookie = cookiesMap ? cookiesMap[AUTH_COOKIE_NAME] : null;
-            let token = null;
-            if (typeof rawCookie === 'string') {
-                token = rawCookie;
-            } else if (rawCookie && typeof rawCookie === 'object') {
-                token = rawCookie.token || rawCookie.value || null;
-            }
+            const cookieToken = typeof rawCookie === 'string' ? rawCookie : (rawCookie?.token || rawCookie?.value || null);
 
-            if (!token) {
-                const headerAccessor = reqOrEvent.request?.header || reqOrEvent.header;
-                let authHeader = '';
-                if (headerAccessor && typeof headerAccessor.get === 'function') {
-                    authHeader = headerAccessor.get('Authorization') || '';
-                } else if (typeof headerAccessor === 'function') {
-                    authHeader = headerAccessor('Authorization') || '';
-                }
-                const bearerMatch = String(authHeader).match(/^Bearer\s+(.+)$/i);
-                if (bearerMatch) {
-                    token = bearerMatch[1].trim();
-                }
-            }
+            const headerAccessor = reqOrEvent.request?.header || reqOrEvent.header;
+            const authHeader = typeof headerAccessor?.get === 'function'
+                ? (headerAccessor.get('Authorization') || '')
+                : (typeof headerAccessor === 'function' ? (headerAccessor('Authorization') || '') : '');
+            const bearerToken = String(authHeader).match(/^Bearer\s+(.+)$/i)?.[1]?.trim() || null;
 
+            const token = cookieToken || bearerToken;
             if (token) {
                 record = getAuthRecordFromToken(token);
             }
@@ -2232,24 +781,8 @@ function prepareHomepageDirectoryViewData(params = {}, reqObj = null, data = nul
         const name = r.getString("name");
         const totalClimbs = r.getInt("totalClimbs") || 0;
         const geoPoint = r.getGeoPoint("coordinates");
-        let pathTokens = [];
-        let ancestors = [];
-        try {
-            const rawTokens = r.getString("pathTokens") || r.get("pathTokens");
-            if (Array.isArray(rawTokens)) {
-                pathTokens = rawTokens;
-            } else if (typeof rawTokens === "string" && rawTokens.startsWith("[")) {
-                pathTokens = JSON.parse(rawTokens);
-            }
-        } catch (_) { }
-        try {
-            const rawAnc = r.getString("ancestors") || r.get("ancestors");
-            if (Array.isArray(rawAnc)) {
-                ancestors = rawAnc;
-            } else if (typeof rawAnc === "string" && rawAnc.startsWith("[")) {
-                ancestors = JSON.parse(rawAnc);
-            }
-        } catch (_) { }
+        const pathTokens = parseJsonArrayField(r, "pathTokens");
+        const ancestors = parseJsonArrayField(r, "ancestors");
 
         return {
             id: r.id,
@@ -2280,24 +813,17 @@ function prepareHomepageDirectoryViewData(params = {}, reqObj = null, data = nul
     // Group direct children by parentUuid and destinations by country/state ancestor UUID
     const childrenByParentUuid = {};
     const destinationsByGroupUuid = {};
-    for (let i = 0; i < areaItems.length; i++) {
-        const item = areaItems[i];
+    for (const item of areaItems) {
         if (!item.parentUuid) continue;
 
-        if (!childrenByParentUuid[item.parentUuid]) {
-            childrenByParentUuid[item.parentUuid] = [];
-        }
-        childrenByParentUuid[item.parentUuid].push(item);
+        (childrenByParentUuid[item.parentUuid] ||= []).push(item);
 
         if (item.isDestination) {
             const groupUuid = (usaUuid && item.ancestors[0] === usaUuid && item.ancestors.length >= 2)
                 ? item.ancestors[1]
                 : (item.ancestors[0] || item.parentUuid);
             if (groupUuid && groupUuid !== item.uuid) {
-                if (!destinationsByGroupUuid[groupUuid]) {
-                    destinationsByGroupUuid[groupUuid] = [];
-                }
-                destinationsByGroupUuid[groupUuid].push(item);
+                (destinationsByGroupUuid[groupUuid] ||= []).push(item);
             }
         }
     }
@@ -2433,6 +959,7 @@ function prepareHomepageDirectoryViewData(params = {}, reqObj = null, data = nul
 
     // Query database catalog counts directly from PocketBase SQLite tables
     const dbStats = getDatabaseCatalogStats(usaUuid);
+    const latestPhotos = prepareLatestPhotosViewData(12);
 
     // If user entered a search query, search deep areas/crags and climbs in the DB
     let matchingSubAreas = [];
@@ -2476,12 +1003,89 @@ function prepareHomepageDirectoryViewData(params = {}, reqObj = null, data = nul
             : null,
         matchingSubAreas,
         matchingClimbs,
+        latestPhotos,
         hasResults:
             internationalCountries.length > 0 ||
             usaStates.length > 0 ||
             matchingSubAreas.length > 0 ||
             matchingClimbs.length > 0
     };
+}
+
+/**
+ * Format a climb_media record with optional climb & area records into a homepage Latest Photos card item
+ * @param {Record} mediaRec
+ * @param {Record|null} climbRec
+ * @param {Record|null} areaRec
+ * @returns {object|null}
+ */
+function formatLatestPhotoItem(mediaRec, climbRec = null, areaRec = null) {
+    const formatted = formatClimbMediaItem(mediaRec);
+    if (!formatted || !formatted.url) return null;
+
+    const getStr = (rec, field) => (rec && typeof rec.getString === "function" ? rec.getString(field) || "" : (rec?.[field] || ""));
+    const climbName = getStr(climbRec, "name");
+    const climbUrl = climbRec && climbRec.id ? buildClimbUrl(climbRec.id, climbName) : "";
+    const grade = climbRec ? (buildGradeDetails(climbRec).primaryGrade || "") : "";
+
+    const areaName = getStr(areaRec, "name");
+    const areaUrl = areaRec && areaRec.id ? buildAreaUrl(areaRec.id, areaName) : "";
+
+    const pathTokens = areaRec
+        ? parseJsonArrayField(areaRec, "pathTokens")
+        : (climbRec ? parseJsonArrayField(climbRec, "pathTokens") : []);
+    const locationSummary = pathTokens.length > 0
+        ? pathTokens.slice(-2).join(" › ")
+        : areaName;
+
+    const createdRaw = getStr(mediaRec, "created");
+    const syncedAt = formatClimbMediaDate(createdRaw) || formatted.uploadTime || "";
+
+    return {
+        id: formatted.id,
+        url: formatted.url,
+        fallbackUrl: formatted.fallbackUrl,
+        originalUrl: formatted.originalUrl,
+        imgurUrl: formatted.imgurUrl || "",
+        width: formatted.width,
+        height: formatted.height,
+        username: formatted.username,
+        uploadTime: formatted.uploadTime,
+        syncedAt,
+        title: climbName || areaName || "Climbing Photo",
+        targetUrl: climbUrl || areaUrl || "/",
+        climbName,
+        climbUrl,
+        grade,
+        areaName,
+        areaUrl,
+        locationSummary,
+    };
+}
+
+/**
+ * Prepare latest synced photos view data for the homepage
+ * @param {number} [limit=12]
+ * @returns {Array<object>}
+ */
+function prepareLatestPhotosViewData(limit = 12) {
+    const { getLatestSyncedMedia } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { mediaRecords, climbsById, areasById } = getLatestSyncedMedia(limit);
+    const items = [];
+
+    for (let i = 0; i < mediaRecords.length; i++) {
+        const mediaRec = mediaRecords[i];
+        const climbId = typeof mediaRec.getString === "function" ? mediaRec.getString("climb") : (mediaRec.climb || "");
+        const climbRec = climbId ? (climbsById[climbId] || null) : null;
+        const areaId = (typeof mediaRec.getString === "function" ? mediaRec.getString("area") : (mediaRec.area || ""))
+            || (climbRec && typeof climbRec.getString === "function" ? climbRec.getString("area") : (climbRec?.area || ""));
+        const areaRec = areaId ? (areasById[areaId] || null) : null;
+
+        const item = formatLatestPhotoItem(mediaRec, climbRec, areaRec);
+        if (item) items.push(item);
+    }
+
+    return items;
 }
 
 /**
@@ -2556,48 +1160,28 @@ function computeClimbGradeMetrics(gradesObj = {}) {
     const s = raw.toUpperCase();
     let rank = 20;
 
+    const V_RANKS = [17, 20, 24, 28, 32, 38, 42, 48, 50, 54, 58, 60, 62];
+    const LOW_YDS_RANKS = { 6: 14, 7: 17, 8: 20, 9: 24 };
+    const YDS_SUB_OFFSETS = { a: 0, '-': 0, b: 2, c: 4, '+': 4, d: 6 };
+
     const vMatch = s.match(/^V(\d+)/);
     if (vMatch) {
         const vNum = parseInt(vMatch[1], 10);
-        if (vNum === 0) rank = 17;
-        else if (vNum === 1) rank = 20;
-        else if (vNum === 2) rank = 24;
-        else if (vNum === 3) rank = 28;
-        else if (vNum === 4) rank = 32;
-        else if (vNum === 5) rank = 38;
-        else if (vNum === 6) rank = 42;
-        else if (vNum === 7) rank = 48;
-        else if (vNum === 8) rank = 50;
-        else if (vNum === 9) rank = 54;
-        else if (vNum === 10) rank = 58;
-        else if (vNum === 11) rank = 60;
-        else if (vNum === 12) rank = 62;
-        else rank = 64 + Math.min(18, (vNum - 13) * 2);
+        rank = vNum < V_RANKS.length ? V_RANKS[vNum] : 64 + Math.min(18, (vNum - 13) * 2);
     } else if (s === 'VB' || s === 'V-EASY') {
         rank = 10;
     } else {
         const ydsMatch = s.match(/^5\.(\d+)([ABCD+-]?)/);
         if (ydsMatch) {
             const num = parseInt(ydsMatch[1], 10);
-            const mod = ydsMatch[2] ? ydsMatch[2].toLowerCase() : '';
-            if (num < 6) rank = 10;
-            else if (num === 6) rank = 14;
-            else if (num === 7) rank = 17;
-            else if (num === 8) rank = 20;
-            else if (num === 9) rank = 24;
-            else {
-                let sub = 2;
-                if (mod === 'a' || mod === '-') sub = 0;
-                else if (mod === 'b') sub = 2;
-                else if (mod === 'c' || mod === '+') sub = 4;
-                else if (mod === 'd') sub = 6;
-
-                if (num === 10) rank = 28 + sub;
-                else if (num === 11) rank = 38 + sub;
-                else if (num === 12) rank = 48 + sub;
-                else if (num === 13) rank = 58 + sub;
-                else if (num === 14) rank = 68 + sub;
-                else rank = 78 + sub;
+            const mod = (ydsMatch[2] || '').toLowerCase();
+            if (num < 6) {
+                rank = 10;
+            } else if (LOW_YDS_RANKS[num]) {
+                rank = LOW_YDS_RANKS[num];
+            } else {
+                const sub = YDS_SUB_OFFSETS[mod] ?? 2;
+                rank = 28 + (Math.min(num, 15) - 10) * 10 + sub;
             }
         } else {
             const frMatch = s.match(/^([4-9])([ABC])(\+?)/);
@@ -2748,20 +1332,16 @@ function buildAreaBreadcrumbs(pathTokens = [], ancestors = [], markLastCurrent =
  */
 function groupFormattedClimbMedia(rawMediaRecords = [], currentUserId = '') {
     const mediaByClimbId = {};
-    for (let mIdx = 0; mIdx < rawMediaRecords.length; mIdx++) {
-        const mRec = rawMediaRecords[mIdx];
+    for (const mRec of rawMediaRecords) {
         const mClimbId = mRec.getString('climb');
         if (!mClimbId) continue;
         const formatted = formatClimbMediaItem(mRec, currentUserId);
         if (!formatted) continue;
-        if (!mediaByClimbId[mClimbId]) {
-            mediaByClimbId[mClimbId] = [];
-        }
-        mediaByClimbId[mClimbId].push(formatted);
+        (mediaByClimbId[mClimbId] ||= []).push(formatted);
     }
-    Object.keys(mediaByClimbId).forEach((cid) => {
-        mediaByClimbId[cid].sort((a, b) => (b.sortTimestamp || 0) - (a.sortTimestamp || 0));
-    });
+    for (const items of Object.values(mediaByClimbId)) {
+        items.sort((a, b) => (b.sortTimestamp || 0) - (a.sortTimestamp || 0));
+    }
     return mediaByClimbId;
 }
 
@@ -3291,24 +1871,7 @@ function prepareClimbDetailViewData(params = {}, reqObj = null, data = null) {
 
 module.exports = {
     formatDateTime,
-    getZendeskUrl,
-    isJustinsTicket,
-    isSlaBreaching,
-    getTicketId,
-    getTicketType,
-    getAssigneeId,
-    getActorId,
-    runAfterRandomDelay,
-    runAfterDelay,
-    privateGetBody,
-    privateIsStatusChangedEvent,
-    saveZendeskRecord,
-    findRecentTicketByTicketNumber,
-    findRecentTicketsByTicketNumber,
-    findRecentTicketsByTicketNumber2,
-    getDiscordIdByAssigneeId,
     getAdminSetting,
-    getDiscordBotToken,
     getImgurClientId,
     normalizeImgurUrl,
     isValidImgurDirectUrl,
@@ -3316,14 +1879,6 @@ module.exports = {
     formatClimbMediaItem,
     uploadBase64ToImgur,
     uploadImageUrlToImgur,
-    sendDiscordMessage,
-    getOrganizationById,
-    sendDiscordMessage2,
-    generateNormalTicketMessage,
-    generateSlaBreachingSoonMessage,
-    isTicketClosed,
-    getDiscordIdfromData,
-    isTicketCreated,
     slugifyTitle,
     trackGAEvent,
     sanitizeSearchTerm,
@@ -3334,6 +1889,8 @@ module.exports = {
     renderMarkdown,
     toNoCookie,
     setOrUpdateMeta,
+    applyPageMetadata,
+    getBaseUrl,
     sanitizeRedirectPath,
     getAuthenticatedUser,
     setAuthCookie,
@@ -3345,6 +1902,8 @@ module.exports = {
     searchDirectoryItems,
     prepareSiteAndHeroViewData,
     prepareHomepageDirectoryViewData,
+    formatLatestPhotoItem,
+    prepareLatestPhotosViewData,
     prepareAreaDetailViewData,
     prepareClimbDetailViewData,
     computeClimbGradeMetrics

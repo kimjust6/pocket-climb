@@ -5,19 +5,19 @@
             <!-- Sidebar content here -->
             <% data.navigation.forEach(function(item) { %>
                 <li>
-                    <a href="<%= item.url %>" onclick="const d = document.getElementById('my-drawer-3'); if (d) d.checked = false;">
+                    <a href="<%= item.url %>" data-close-drawer>
                         <%= item.title %>
                     </a>
                 </li>
                 <% }); %>
             <li class="mt-2 pt-2 border-t border-base-content/10">
                 <% if (data.user) { %>
-                    <a href="/logout" onclick="const d = document.getElementById('my-drawer-3'); if (d) d.checked = false;">
+                    <a href="/logout" data-close-drawer>
                         Logout (<%= data.user.displayName %>)
                     </a>
                 <% } else { %>
                     <% const loginUrl = (data.currentPath && data.currentPath !== '/' && !data.currentPath.startsWith('/login')) ? `/login?redirect=${encodeURIComponent(data.currentPath)}` : '/login'; %>
-                    <a href="<%= loginUrl %>" onclick="const d = document.getElementById('my-drawer-3'); if (d) d.checked = false;">
+                    <a href="<%= loginUrl %>" data-close-drawer>
                         Login
                     </a>
                 <% } %>

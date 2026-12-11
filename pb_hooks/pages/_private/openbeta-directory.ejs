@@ -11,6 +11,7 @@
     allUsa: directoryView.allUsa || null,
     matchingSubAreas: directoryView.matchingSubAreas || [],
     matchingClimbs: directoryView.matchingClimbs || [],
+    latestPhotos: directoryView.latestPhotos || [],
     quickNavLinks: directoryView.quickNavLinks || [],
     stats: directoryView.stats || {},
     initialCountry: directoryView.countryFilter || 'ALL',
@@ -18,328 +19,7 @@
 }).replace(/</g, '\\u003c') %>
 </script>
 
-<script>
-(function () {
-    const { createApp, ref, computed, onMounted } = Vue;
-
-    let rawData = {};
-    try {
-        const dataEl = document.getElementById('homepage-directory-data');
-        if (dataEl && dataEl.textContent) {
-            rawData = JSON.parse(dataEl.textContent);
-        }
-    } catch (err) {
-        console.warn('Failed to parse homepage directory data:', err);
-    }
-
-    const app = createApp({
-        setup() {
-            const allInternational = ref(rawData.allInternational || []);
-            const allUsa = ref(rawData.allUsa || null);
-            const matchingCrags = ref(rawData.matchingSubAreas || []);
-            const matchingClimbs = ref(rawData.matchingClimbs || []);
-            const quickNavLinks = ref(rawData.quickNavLinks || []);
-            const stats = ref(rawData.stats || {});
-            const activeTab = ref('all'); // 'all' | 'climbs' | 'crags' | 'locations'
-            const isSearching = ref(false);
-
-            let searchDebounceTimer = null;
-            let currentSearchAbort = null;
-
-            // Read initial country from URL search params or embedded data
-            let initialCountry = 'ALL';
-            try {
-                const urlParams = new URLSearchParams(window.location.search);
-                const qCountry = urlParams.get('country');
-                if (qCountry) {
-                    initialCountry = qCountry.toUpperCase();
-                } else if (rawData.initialCountry) {
-                    initialCountry = rawData.initialCountry.toUpperCase();
-                }
-            } catch (_) {
-                initialCountry = rawData.initialCountry || 'ALL';
-            }
-
-            const countryFilter = ref(initialCountry);
-
-            let initialQuery = '';
-            try {
-                const urlParams = new URLSearchParams(window.location.search);
-                initialQuery = urlParams.get('query') || rawData.initialQuery || '';
-            } catch (_) {
-                initialQuery = rawData.initialQuery || '';
-            }
-            const searchQuery = ref(initialQuery);
-
-            function updateUrl() {
-                const queryObj = {};
-                if (countryFilter.value && countryFilter.value !== 'ALL') {
-                    queryObj.country = countryFilter.value;
-                }
-                const q = (searchQuery.value || '').trim();
-                if (q) {
-                    queryObj.query = q;
-                }
-                const params = new URLSearchParams(queryObj);
-                const qs = params.toString();
-                const newUrl = qs ? `/?${qs}` : '/';
-
-                try {
-                    window.history.pushState({ country: countryFilter.value, query: q }, '', newUrl);
-                } catch (_) {}
-            }
-
-            async function fetchSearchResults(query, country) {
-                const q = (query || '').trim();
-                if (!q) {
-                    matchingCrags.value = [];
-                    matchingClimbs.value = [];
-                    isSearching.value = false;
-                    return;
-                }
-
-                if (currentSearchAbort) {
-                    currentSearchAbort.abort();
-                }
-                currentSearchAbort = new AbortController();
-
-                isSearching.value = true;
-                try {
-                    const c = (country || 'ALL').toUpperCase();
-                    const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&country=${encodeURIComponent(c)}`, {
-                        signal: currentSearchAbort.signal
-                    });
-                    if (res.ok) {
-                        const data = await res.json();
-                        matchingCrags.value = data.crags || [];
-                        matchingClimbs.value = data.climbs || [];
-                    }
-                } catch (err) {
-                    if (err.name !== 'AbortError') {
-                        console.warn('Search request failed:', err);
-                    }
-                } finally {
-                    isSearching.value = false;
-                }
-            }
-
-            function onSearchInput() {
-                clearTimeout(searchDebounceTimer);
-                updateUrl();
-                const q = (searchQuery.value || '').trim();
-                if (!q) {
-                    matchingCrags.value = [];
-                    matchingClimbs.value = [];
-                    return;
-                }
-                searchDebounceTimer = setTimeout(() => {
-                    fetchSearchResults(q, countryFilter.value);
-                }, 250);
-            }
-
-            function handleSearch() {
-                clearTimeout(searchDebounceTimer);
-                updateUrl();
-                const q = (searchQuery.value || '').trim();
-                if (q) {
-                    fetchSearchResults(q, countryFilter.value);
-                } else {
-                    matchingCrags.value = [];
-                    matchingClimbs.value = [];
-                }
-            }
-
-            function selectCountry(code) {
-                const normalized = (code || 'ALL').toUpperCase();
-                if (countryFilter.value === normalized) return;
-                countryFilter.value = normalized;
-                updateUrl();
-                const q = (searchQuery.value || '').trim();
-                if (q) {
-                    fetchSearchResults(q, normalized);
-                }
-            }
-
-            function clearSearch() {
-                searchQuery.value = '';
-                matchingCrags.value = [];
-                matchingClimbs.value = [];
-                activeTab.value = 'all';
-                updateUrl();
-            }
-
-            function resetFilters() {
-                countryFilter.value = 'ALL';
-                searchQuery.value = '';
-                matchingCrags.value = [];
-                matchingClimbs.value = [];
-                activeTab.value = 'all';
-                updateUrl();
-            }
-
-            // Listen to browser Back/Forward navigation
-            window.addEventListener('popstate', () => {
-                try {
-                    const params = new URLSearchParams(window.location.search);
-                    const c = params.get('country') || 'ALL';
-                    const q = params.get('query') || '';
-                    countryFilter.value = c.toUpperCase();
-                    searchQuery.value = q;
-                    if (q.trim()) {
-                        fetchSearchResults(q, c);
-                    } else {
-                        matchingCrags.value = [];
-                        matchingClimbs.value = [];
-                    }
-                } catch (_) {}
-            });
-
-            // Filtered international countries for the bottom component
-            const displayedInternational = computed(() => {
-                const cf = countryFilter.value;
-                if (cf === 'USA') return [];
-
-                const q = (searchQuery.value || '').toLowerCase().trim();
-
-                return allInternational.value
-                    .map(country => {
-                        const filteredLocations = q
-                            ? (country.locations || []).filter(loc =>
-                                loc.name.toLowerCase().includes(q) || country.name.toLowerCase().includes(q)
-                              )
-                            : (country.locations || []);
-                        return {
-                            ...country,
-                            locations: filteredLocations
-                        };
-                    })
-                    .filter(country => {
-                        if (cf && cf !== 'ALL' && cf !== 'INTL') {
-                            const sc = (country.shortCode || '').toUpperCase();
-                            const uid = (country.uuid || country.id || '').toUpperCase();
-                            const name = (country.name || '').toUpperCase();
-                            if (sc !== cf && uid !== cf && name !== cf) return false;
-                        }
-                        if (!q) return true;
-                        if (country.name.toLowerCase().includes(q) || (country.shortCode && country.shortCode.toLowerCase().includes(q))) {
-                            return true;
-                        }
-                        return (country.locations && country.locations.length > 0);
-                    });
-            });
-
-            // Filtered USA states & destinations for the bottom component
-            const displayedUsa = computed(() => {
-                const cf = countryFilter.value;
-                if (cf && cf !== 'ALL' && cf !== 'USA') {
-                    return null;
-                }
-                if (!allUsa.value) return null;
-
-                const q = (searchQuery.value || '').toLowerCase().trim();
-                const rawStates = allUsa.value.states || [];
-
-                const filteredStates = rawStates
-                    .map(state => {
-                        const filteredDests = q
-                            ? (state.destinations || []).filter(dest =>
-                                dest.name.toLowerCase().includes(q) || state.name.toLowerCase().includes(q)
-                              )
-                            : (state.destinations || []);
-                        return {
-                            ...state,
-                            destinations: filteredDests
-                        };
-                    })
-                    .filter(state => {
-                        if (!q) return true;
-                        if (state.name.toLowerCase().includes(q) || (state.shortCode && state.shortCode.toLowerCase().includes(q))) {
-                            return true;
-                        }
-                        return (state.destinations && state.destinations.length > 0);
-                    });
-
-                if (filteredStates.length === 0 && q) {
-                    return null;
-                }
-
-                return {
-                    ...allUsa.value,
-                    states: filteredStates
-                };
-            });
-
-            const locationResultsCount = computed(() => {
-                let count = 0;
-                if (displayedInternational.value) {
-                    displayedInternational.value.forEach(c => {
-                        count += 1 + (c.locations ? c.locations.length : 0);
-                    });
-                }
-                if (displayedUsa.value && displayedUsa.value.states) {
-                    displayedUsa.value.states.forEach(s => {
-                        count += 1 + (s.destinations ? s.destinations.length : 0);
-                    });
-                }
-                return count;
-            });
-
-            const totalResultsCount = computed(() => {
-                return locationResultsCount.value + matchingCrags.value.length + matchingClimbs.value.length;
-            });
-
-            const hasResults = computed(() => {
-                const q = (searchQuery.value || '').trim();
-                if (!q) {
-                    const hasIntl = displayedInternational.value && displayedInternational.value.length > 0;
-                    const hasUs = displayedUsa.value && displayedUsa.value.states && displayedUsa.value.states.length > 0;
-                    return hasIntl || hasUs;
-                }
-                return totalResultsCount.value > 0;
-            });
-
-            onMounted(() => {
-                if (initialQuery.trim() && matchingCrags.value.length === 0 && matchingClimbs.value.length === 0) {
-                    fetchSearchResults(initialQuery, countryFilter.value);
-                }
-            });
-
-            return {
-                countryFilter,
-                searchQuery,
-                quickNavLinks,
-                stats,
-                activeTab,
-                isSearching,
-                matchingCrags,
-                matchingClimbs,
-                displayedInternational,
-                displayedUsa,
-                locationResultsCount,
-                totalResultsCount,
-                hasResults,
-                selectCountry,
-                onSearchInput,
-                handleSearch,
-                clearSearch,
-                resetFilters
-            };
-        }
-    });
-
-    function mount() {
-        const root = document.getElementById('location-directory-app');
-        if (!root || root.__vue_app__) return;
-        app.mount(root);
-    }
-
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', mount);
-    } else {
-        mount();
-    }
-})();
-</script>
+<script src="/js/islands/openbeta-directory.js"></script>
 
 <div id="location-directory-app" class="bg-base-100 pt-10 pb-20 not-prose">
     <div class="max-w-6xl mx-auto px-4 sm:px-6">
@@ -468,6 +148,84 @@
                     Show All Locations
                 </button>
             </div>
+
+            <!-- 0. LATEST PHOTOS SECTION (Homepage default view) -->
+            <section v-if="latestPhotos.length > 0 && !searchQuery.trim() && countryFilter === 'ALL'" class="block w-full mb-16" aria-labelledby="heading-latest-photos">
+                <div class="flex items-end justify-between mb-2">
+                    <div class="flex items-center gap-2.5">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6 text-accent shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+                            <circle cx="12" cy="13" r="3" />
+                        </svg>
+                        <h2 id="heading-latest-photos" class="text-2xl sm:text-3xl font-bold text-base-content tracking-tight">
+                            Latest Photos
+                        </h2>
+                    </div>
+                    <div class="flex items-center gap-3">
+                        <span class="text-xs text-base-content/70 font-mono hidden sm:inline">
+                            {{ latestPhotos.length }} recently synced
+                        </span>
+                        <div v-if="latestPhotos.length > 1" class="join">
+                            <button type="button" @click="scrollPhotosCarousel(-1)"
+                                class="btn btn-xs btn-outline border-base-content/20 join-item"
+                                aria-label="Scroll latest photos left">‹</button>
+                            <button type="button" @click="scrollPhotosCarousel(1)"
+                                class="btn btn-xs btn-outline border-base-content/20 join-item"
+                                aria-label="Scroll latest photos right">›</button>
+                        </div>
+                    </div>
+                </div>
+                <hr class="mb-6 border-t-2 border-base-content" />
+
+                <div id="latest-photos-carousel" class="carousel carousel-start w-full gap-4 pb-2 scroll-smooth">
+                    <article v-for="(photo, idx) in latestPhotos" :key="photo.id"
+                        class="carousel-item w-[72%] sm:w-[45%] md:w-[31.5%] lg:w-[23.8%] shrink-0 group rounded-xl overflow-hidden border border-base-content/10 bg-base-200/50 hover:border-accent/50 shadow-sm hover:shadow-md transition-all duration-200 flex flex-col">
+                        <div class="px-3 py-2 border-b border-base-content/10 bg-base-100/40 flex items-center justify-between gap-2 text-[11px] text-base-content/75">
+                            <span class="inline-flex items-center gap-1.5 font-medium truncate min-w-0">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5 shrink-0 text-accent/80" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
+                                    <circle cx="12" cy="7" r="4" />
+                                </svg>
+                                <span class="truncate">{{ photo.username ? '@' + photo.username : 'Community' }}</span>
+                            </span>
+                            <span v-if="photo.syncedAt" class="shrink-0 font-mono text-[10px] text-base-content/55">
+                                {{ photo.syncedAt }}
+                            </span>
+                        </div>
+                        <button type="button"
+                            @click="openPhotoLightbox(idx)"
+                            :data-lazy-photo-id="photo.id"
+                            :aria-label="'View photo of ' + photo.title"
+                            class="relative aspect-[4/3] w-full overflow-hidden bg-base-300/60 cursor-pointer focus:outline-none focus:ring-2 focus:ring-accent block text-left">
+                            <div v-if="!loadedPhotoIds[photo.id]"
+                                class="absolute inset-0 bg-base-300/80 animate-pulse"
+                                aria-hidden="true"></div>
+                            <img :src="visiblePhotoIds[photo.id] ? photo.url : undefined"
+                                :alt="'Photo of ' + photo.title"
+                                loading="lazy"
+                                decoding="async"
+                                referrerpolicy="no-referrer"
+                                @load="onPhotoLoad(photo)"
+                                @error="onPhotoError(photo, $event)"
+                                class="relative w-full h-full object-cover my-0 group-hover:scale-105 transition-all duration-300"
+                                :class="loadedPhotoIds[photo.id] ? 'opacity-100' : 'opacity-0'" />
+                            <span v-if="photo.grade"
+                                class="absolute top-2 right-2 badge badge-sm bg-base-100/85 backdrop-blur-sm text-base-content border-base-content/15 font-mono font-bold shadow-sm">
+                                {{ photo.grade }}
+                            </span>
+                        </button>
+                        <div class="p-3 flex flex-col gap-1 flex-1 justify-between">
+                            <a :href="photo.targetUrl"
+                                class="font-semibold text-sm text-secondary hover:text-accent hover:underline no-underline truncate transition-colors">
+                                {{ photo.title }}
+                            </a>
+                            <span v-if="photo.locationSummary || photo.areaName" class="text-[11px] text-base-content/65 truncate">
+                                {{ photo.locationSummary || photo.areaName }}
+                            </span>
+                        </div>
+                    </article>
+                </div>
+            </section>
 
             <!-- 1. CRAGS & CLIMBING AREAS SECTION -->
             <section v-if="matchingCrags.length > 0 && (activeTab === 'all' || activeTab === 'crags')" class="block w-full mb-12" aria-labelledby="heading-crags">
@@ -640,8 +398,103 @@
             </div>
         </div>
 
+        <!-- Latest Photos Lightbox Modal -->
+        <dialog id="latest-photos-lightbox-modal" class="modal" @close="onPhotoLightboxClose">
+            <div v-if="activePhoto" class="modal-box max-w-4xl bg-base-100 border border-secondary/20 rounded-2xl p-4 sm:p-6 shadow-2xl">
+                <div class="flex items-start justify-between gap-3 mb-3">
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <a :href="activePhoto.targetUrl" class="text-lg font-bold text-secondary hover:text-accent hover:underline no-underline truncate">
+                                {{ activePhoto.title }}
+                            </a>
+                            <span v-if="activePhoto.grade" class="badge badge-sm badge-accent font-mono font-bold">
+                                {{ activePhoto.grade }}
+                            </span>
+                        </div>
+                        <p class="text-xs text-base-content/65 font-mono mt-0.5 truncate">
+                            <span v-if="activePhoto.locationSummary">{{ activePhoto.locationSummary }}</span>
+                            <span v-if="activePhoto.locationSummary && (activePhoto.username || activePhoto.syncedAt)"> • </span>
+                            <span v-if="activePhoto.username">Uploaded by @{{ activePhoto.username }}</span>
+                            <span v-if="activePhoto.username && activePhoto.syncedAt"> • </span>
+                            <span v-if="activePhoto.syncedAt">{{ activePhoto.syncedAt }}</span>
+                        </p>
+                    </div>
+                    <button type="button" @click="closePhotoLightbox" class="btn btn-sm btn-ghost btn-circle shrink-0" aria-label="Close photo viewer">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                        </svg>
+                    </button>
+                </div>
+
+                <div class="relative flex items-center justify-center bg-base-200/70 rounded-xl overflow-hidden min-h-[220px] max-h-[70vh]">
+                    <img :src="activePhoto.url"
+                        :alt="'Photo of ' + activePhoto.title"
+                        referrerpolicy="no-referrer"
+                        @error="onPhotoError(activePhoto, $event)"
+                        class="max-h-[70vh] w-auto max-w-full object-contain my-0" />
+                    <button v-if="latestPhotos.length > 1" type="button" @click="prevPhoto"
+                        class="btn btn-circle btn-sm bg-base-100/80 border border-base-content/20 absolute left-2 top-1/2 -translate-y-1/2"
+                        aria-label="Previous photo">‹</button>
+                    <button v-if="latestPhotos.length > 1" type="button" @click="nextPhoto"
+                        class="btn btn-circle btn-sm bg-base-100/80 border border-base-content/20 absolute right-2 top-1/2 -translate-y-1/2"
+                        aria-label="Next photo">›</button>
+                </div>
+
+                <div class="mt-4 flex flex-wrap items-center justify-between gap-2">
+                    <span class="text-xs font-mono text-base-content/60">
+                        {{ activePhotoIndex + 1 }} / {{ latestPhotos.length }}
+                    </span>
+                    <div class="flex items-center gap-2 ml-auto">
+                        <a :href="activePhoto.targetUrl" class="btn btn-xs btn-primary no-underline">
+                            {{ activePhoto.climbUrl ? 'View Climb' : 'View Area' }}
+                        </a>
+                        <a v-if="!activePhoto.imgurUrl || (activePhoto.originalUrl || activePhoto.fallbackUrl || activePhoto.url) !== activePhoto.imgurUrl"
+                            :href="activePhoto.originalUrl || activePhoto.fallbackUrl || activePhoto.url" target="_blank" rel="noopener noreferrer"
+                            class="btn btn-xs btn-ghost text-accent no-underline inline-flex items-center gap-1">
+                            <span>Open original</span>
+                            <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                            </svg>
+                        </a>
+                        <a v-if="activePhoto.imgurUrl || (activePhoto.url && activePhoto.url.includes('i.imgur.com/'))"
+                            :href="activePhoto.imgurUrl || activePhoto.url" target="_blank" rel="noopener noreferrer"
+                            class="btn btn-xs btn-ghost text-accent no-underline inline-flex items-center gap-1">
+                            <span>Open Imgur</span>
+                            <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                            </svg>
+                        </a>
+                    </div>
+                </div>
+            </div>
+            <form method="dialog" class="modal-backdrop">
+                <button aria-label="Close">close</button>
+            </form>
+        </dialog>
+
         <!-- Static Fallback for Search Engine Crawlers & Non-JS Clients -->
         <noscript>
+            <% if (!directoryView.hasSearchQuery && directoryView.countryFilter === 'ALL' && directoryView.latestPhotos && directoryView.latestPhotos.length > 0) { %>
+                <section class="block w-full mb-12">
+                    <h2 class="text-2xl font-bold mb-4">Latest Photos</h2>
+                    <div class="carousel carousel-start w-full gap-4 pb-2">
+                        <% directoryView.latestPhotos.forEach(photo => { %>
+                            <a href="<%= photo.targetUrl %>" class="carousel-item w-[72%] sm:w-[45%] md:w-[31.5%] lg:w-[23.8%] shrink-0 card bg-base-200/50 rounded-xl border overflow-hidden no-underline">
+                                <div class="px-3 py-2 border-b border-base-content/10 text-xs text-base-content/75 truncate">
+                                    <%= photo.username ? '@' + photo.username : 'Community' %>
+                                </div>
+                                <img src="<%= photo.url %>" alt="Photo of <%= photo.title %>" loading="lazy" referrerpolicy="no-referrer" class="aspect-[4/3] w-full object-cover" />
+                                <div class="p-3">
+                                    <div class="font-semibold text-sm text-secondary truncate"><%= photo.title %></div>
+                                    <% if (photo.locationSummary || photo.areaName) { %>
+                                        <div class="text-xs text-base-content/70 truncate"><%= photo.locationSummary || photo.areaName %></div>
+                                    <% } %>
+                                </div>
+                            </a>
+                        <% }); %>
+                    </div>
+                </section>
+            <% } %>
             <% if (directoryView.matchingSubAreas && directoryView.matchingSubAreas.length > 0) { %>
                 <section class="block w-full mb-12">
                     <h2 class="text-2xl font-bold mb-4">Crags & Climbing Areas</h2>

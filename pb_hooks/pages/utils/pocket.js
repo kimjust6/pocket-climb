@@ -5,10 +5,24 @@ const {
     POCKET_TICKS,
     POCKET_ORGANIZATIONS,
     POCKET_CLIMB_MEDIA,
+    POCKET_SYNC_LOGS,
     POCKET_USERS,
     POCKET_COLLECTION_ADMIN_SETTINGS,
     OPENBETA_API_ENDPOINT,
 } = require('./constants')
+const {
+    findUserByIdentity,
+    authenticateUserWithPassword,
+    getAuthRecordFromToken,
+    getOAuthProviders,
+    requestPasswordResetByEmail,
+    registerNewUser,
+} = require('./auth-queries');
+const {
+    createSyncLogRecord,
+    getRecentSyncLogs,
+    getLatestSyncLog,
+} = require('./sync-logs');
 
 module.exports = {
     POCKET_AREAS,
@@ -17,6 +31,7 @@ module.exports = {
     POCKET_TICKS,
     POCKET_ORGANIZATIONS,
     POCKET_CLIMB_MEDIA,
+    POCKET_SYNC_LOGS,
     POCKET_USERS,
     findUserByIdentity,
     authenticateUserWithPassword,
@@ -41,6 +56,7 @@ module.exports = {
     getClimbMedia,
     getClimbMediaByClimbIds,
     getClimbMediaById,
+    getLatestSyncedMedia,
     createClimbMediaRecord,
     softDeleteClimbMediaRecord,
     getOrSyncAreaDetail,
@@ -48,183 +64,16 @@ module.exports = {
     upsertOpenBetaAreaRecord,
     upsertOpenBetaClimbRecord,
     upsertOpenBetaPitchRecord,
+    upsertOpenBetaMediaRecord,
     updateClimbsFromOpenBeta,
+    sortLeafAreasForSync,
     getLastClimbsSyncStats,
     syncPendingMediaToImgur,
+    createSyncLogRecord,
+    getRecentSyncLogs,
+    getLatestSyncLog,
 }
 
-/**
- * Find a user record in the `users` collection by email, username, or name
- * @param {string} identity - Email or username
- * @returns {Record|null}
- */
-function findUserByIdentity(identity) {
-    if (!identity || typeof identity !== 'string') return null;
-    const clean = identity.trim();
-    if (!clean) return null;
-
-    try {
-        const byEmail = $app.findAuthRecordByEmail(POCKET_USERS, clean);
-        if (byEmail) return byEmail;
-    } catch (_) {}
-
-    try {
-        const byFilter = $app.findFirstRecordByFilter(
-            POCKET_USERS,
-            "email = {:identity} || name = {:identity}",
-            { identity: clean }
-        );
-        if (byFilter) return byFilter;
-    } catch (_) {}
-
-    try {
-        const byUsername = $app.findFirstRecordByFilter(
-            POCKET_USERS,
-            "username = {:identity}",
-            { identity: clean }
-        );
-        if (byUsername) return byUsername;
-    } catch (_) {}
-
-    return null;
-}
-
-/**
- * Authenticate a user in the `users` collection with identity (email/username) and password
- * @param {string} identity
- * @param {string} password
- * @returns {{ record: Record, token: string } | null}
- */
-function authenticateUserWithPassword(identity, password) {
-    if (!identity || !password) return null;
-    const record = findUserByIdentity(identity);
-    if (!record) return null;
-
-    try {
-        const isValid = record.validatePassword(String(password));
-        if (!isValid) return null;
-        const token = record.newAuthToken();
-        if (!token) return null;
-        return { record, token };
-    } catch (_) {
-        return null;
-    }
-}
-
-/**
- * Resolve an authenticated user Record from a PocketBase JWT auth token
- * @param {string} token
- * @returns {Record|null}
- */
-function getAuthRecordFromToken(token) {
-    if (!token || typeof token !== 'string') return null;
-    const cleanToken = token.trim();
-    if (!cleanToken) return null;
-
-    try {
-        const record = $app.findAuthRecordByToken(cleanToken, "auth");
-        if (record) return record;
-    } catch (_) {
-        try {
-            const fallbackRecord = $app.findAuthRecordByToken(cleanToken);
-            if (fallbackRecord) return fallbackRecord;
-        } catch (_) {}
-    }
-    return null;
-}
-
-/**
- * Get configured OAuth2 providers for the `users` collection
- * @returns {Array<{ name: string, displayName: string }>}
- */
-function getOAuthProviders() {
-    try {
-        const collection = $app.findCollectionByNameOrId(POCKET_USERS);
-        if (!collection || !collection.oauth2 || !collection.oauth2.enabled) {
-            return [];
-        }
-        const providers = collection.oauth2.providers || [];
-        return providers.map((p) => ({
-            name: p.name || '',
-            displayName: p.displayName || p.name || 'OAuth'
-        })).filter((p) => Boolean(p.name));
-    } catch (_) {
-        return [];
-    }
-}
-
-/**
- * Request a password reset email for a user in the `users` collection
- * @param {string} email
- * @returns {boolean}
- */
-function requestPasswordResetByEmail(email) {
-    if (!email || typeof email !== 'string') return false;
-    const cleanEmail = email.trim();
-    if (!cleanEmail) return false;
-
-    try {
-        const record = $app.findAuthRecordByEmail(POCKET_USERS, cleanEmail);
-        if (record && typeof $mails !== 'undefined' && $mails.sendRecordPasswordReset) {
-            $mails.sendRecordPasswordReset($app, record);
-        }
-        return true;
-    } catch (_) {
-        // Return true even if record is not found to avoid account enumeration
-        return true;
-    }
-}
-
-/**
- * Create a new user in the `users` collection and return the record and auth token
- * @param {{ email: string, password: string, name?: string }} params
- * @returns {{ ok: boolean, record?: Record, token?: string, error?: string }}
- */
-function registerNewUser({ email, password, name }) {
-    const cleanEmail = String(email || '').trim().toLowerCase();
-    const cleanName = String(name || '').trim();
-    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-        return { ok: false, error: 'Please enter a valid email address.' };
-    }
-    if (!password || String(password).length < 8) {
-        return { ok: false, error: 'Password must be at least 8 characters long.' };
-    }
-
-    try {
-        const existing = $app.findAuthRecordByEmail(POCKET_USERS, cleanEmail);
-        if (existing) {
-            return { ok: false, error: 'An account with this email already exists.' };
-        }
-    } catch (_) {}
-
-    try {
-        const collection = $app.findCollectionByNameOrId(POCKET_USERS);
-        if (!collection) {
-            return { ok: false, error: 'Users collection is not available.' };
-        }
-
-        const record = new Record(collection);
-        record.set('email', cleanEmail);
-        record.set('emailVisibility', false);
-        if (cleanName) {
-            record.set('name', cleanName);
-        }
-        record.setPassword(String(password));
-        $app.save(record);
-
-        const token = record.newAuthToken();
-        return { ok: true, record, token };
-    } catch (err) {
-        const msg = err?.message ? String(err.message) : 'Unable to create account. Please check your details and try again.';
-        return { ok: false, error: msg };
-    }
-}
-
-/**
- * Get a single area record by OpenBeta UUID or PocketBase ID
- * @param {string} uuidOrId
- * @returns {Record|null}
- */
 function getAreaByUuid(uuidOrId) {
     if (!uuidOrId) return null;
     try {
@@ -558,30 +407,117 @@ function getClimbMediaByClimbIds(climbIds = []) {
     const chunkSize = 40;
     for (let start = 0; start < uniqueIds.length; start += chunkSize) {
         const chunk = uniqueIds.slice(start, start + chunkSize);
-        const clauses = [];
         const filterParams = {};
-        for (let i = 0; i < chunk.length; i++) {
-            const key = `cid${i}`;
-            clauses.push(`climb = {:${key}}`);
-            filterParams[key] = chunk[i];
-        }
+        const clauses = chunk.map((id, i) => {
+            filterParams[`cid${i}`] = id;
+            return `climb = {:cid${i}}`;
+        }).join(" || ");
+
         try {
             const batch = $app.findRecordsByFilter(
                 POCKET_CLIMB_MEDIA,
-                `isDeleted = false && (${clauses.join(" || ")})`,
+                `isDeleted = false && (${clauses})`,
                 "-created",
                 0,
                 0,
                 filterParams
             ) || [];
-            for (let j = 0; j < batch.length; j++) {
-                results.push(batch[j]);
-            }
+            results.push(...batch);
         } catch (err) {
             $app.logger().error("Failed to query climb media batch", "error", err);
         }
     }
     return results;
+}
+
+/**
+ * Fetch the latest synced non-deleted climb_media records with their associated climb & area records
+ * @param {number} [limit=12]
+ * @returns {{ mediaRecords: Array<Record>, climbsById: object, areasById: object }}
+ */
+function getLatestSyncedMedia(limit = 12) {
+    const maxLimit = Math.min(Math.max(parseInt(limit, 10) || 12, 1), 24);
+    let mediaRecords = [];
+    try {
+        const imgurRecords = $app.findRecordsByFilter(
+            POCKET_CLIMB_MEDIA,
+            "isDeleted = false && mediaUrl ~ 'i.imgur.com/'",
+            "-updated,-created,-uploadTime",
+            maxLimit,
+            0
+        ) || [];
+        mediaRecords = imgurRecords.slice();
+
+        if (mediaRecords.length < maxLimit) {
+            const remaining = maxLimit - mediaRecords.length;
+            const fallbackRecords = $app.findRecordsByFilter(
+                POCKET_CLIMB_MEDIA,
+                "isDeleted = false && mediaUrl != '' && mediaUrl !~ 'i.imgur.com/'",
+                "-created,-uploadTime",
+                remaining,
+                0
+            ) || [];
+            mediaRecords = mediaRecords.concat(fallbackRecords);
+        }
+    } catch (err) {
+        $app.logger().error("Failed to query latest synced media", "error", err);
+        mediaRecords = [];
+    }
+
+    const fetchByIds = (collectionName, ids) => {
+        const map = {};
+        const uniqueIds = Array.from(new Set((ids || []).map((id) => String(id || "").trim()).filter(Boolean)));
+        if (uniqueIds.length === 0) return map;
+
+        const chunkSize = 40;
+        for (let start = 0; start < uniqueIds.length; start += chunkSize) {
+            const chunk = uniqueIds.slice(start, start + chunkSize);
+            const filterParams = {};
+            const clauses = chunk.map((id, i) => {
+                filterParams[`id${i}`] = id;
+                return `id = {:id${i}}`;
+            }).join(" || ");
+
+            try {
+                const batch = $app.findRecordsByFilter(
+                    collectionName,
+                    `isDeleted = false && (${clauses})`,
+                    "",
+                    0,
+                    0,
+                    filterParams
+                ) || [];
+                for (let i = 0; i < batch.length; i++) {
+                    map[batch[i].id] = batch[i];
+                }
+            } catch (err) {
+                $app.logger().error(`Failed to batch query ${collectionName}`, "error", err);
+            }
+        }
+        return map;
+    };
+
+    const climbIds = mediaRecords.map((m) => m.getString("climb"));
+    const climbsById = fetchByIds(POCKET_CLIMBS, climbIds);
+
+    const areaIds = [];
+    for (let i = 0; i < mediaRecords.length; i++) {
+        const areaId = mediaRecords[i].getString("area");
+        if (areaId) areaIds.push(areaId);
+        const climbId = mediaRecords[i].getString("climb");
+        const climbRec = climbId ? climbsById[climbId] : null;
+        if (climbRec) {
+            const climbAreaId = climbRec.getString("area");
+            if (climbAreaId) areaIds.push(climbAreaId);
+        }
+    }
+    const areasById = fetchByIds(POCKET_AREAS, areaIds);
+
+    return {
+        mediaRecords,
+        climbsById,
+        areasById,
+    };
 }
 
 /**
@@ -702,7 +638,7 @@ function getHomepageSettingsMap() {
                 map[k] = r.getString("value");
             }
         }
-    } catch (_) {}
+    } catch (_) { }
     return map;
 }
 
@@ -855,7 +791,7 @@ function upsertOpenBetaAreaRecord(areaObj, overrideParentUuid, parentRecordId, c
                 if (parentRec) {
                     resolvedParentId = parentRec.id;
                 }
-            } catch (_) {}
+            } catch (_) { }
         }
 
         record.set("openbetaUuid", areaObj.uuid);
@@ -1174,12 +1110,27 @@ function upsertOpenBetaMediaRecord(mediaObj, { areaId = "", climbId = "" } = {},
         const collection = app.findCollectionByNameOrId(POCKET_CLIMB_MEDIA);
         if (!collection) return null;
 
+        const rawUrl = String(mediaObj.mediaUrl).trim();
+        const fullUrl = rawUrl.startsWith("http")
+            ? rawUrl
+            : (rawUrl.startsWith("/") ? `https://media.openbeta.io${rawUrl}` : `https://media.openbeta.io/${rawUrl}`);
+
         let record = null;
         try {
+            const filterParts = [
+                "mediaUrl = {:rawUrl}",
+                "originalUrl = {:rawUrl}",
+                "originalUrl = {:fullUrl}",
+            ];
+            const filterParams = { rawUrl, fullUrl };
+            if (mediaObj.id) {
+                filterParts.unshift("openbetaId = {:obId}");
+                filterParams.obId = String(mediaObj.id);
+            }
             record = app.findFirstRecordByFilter(
                 POCKET_CLIMB_MEDIA,
-                "mediaUrl = {:url}",
-                { url: mediaObj.mediaUrl }
+                filterParts.join(" || "),
+                filterParams
             );
         } catch (_) {
             record = null;
@@ -1188,14 +1139,17 @@ function upsertOpenBetaMediaRecord(mediaObj, { areaId = "", climbId = "" } = {},
             record = new Record(collection);
         }
 
+        const existingMediaUrl = record.getString("mediaUrl") || "";
+        const hasImgurUrl = /i\.imgur\.com\//i.test(existingMediaUrl);
+
         record.set("openbetaId", String(mediaObj.id || ""));
-        record.set("mediaUrl", String(mediaObj.mediaUrl));
+        if (!hasImgurUrl) {
+            record.set("mediaUrl", rawUrl);
+        }
         if (mediaObj.originalUrl) {
             record.set("originalUrl", String(mediaObj.originalUrl));
-        } else if (!record.getString("originalUrl") && mediaObj.mediaUrl) {
-            const raw = String(mediaObj.mediaUrl);
-            const orig = raw.startsWith("http") ? raw : (raw.startsWith("/") ? `https://media.openbeta.io${raw}` : `https://media.openbeta.io/${raw}`);
-            record.set("originalUrl", orig);
+        } else if (!record.getString("originalUrl") && rawUrl) {
+            record.set("originalUrl", fullUrl);
         }
         if (areaId) record.set("area", areaId);
         if (climbId) record.set("climb", climbId);
@@ -1473,25 +1427,23 @@ function getOrSyncAreaDetail(idOrUuid) {
                 { uuid }
             ) || [];
             if (descAreas.length > 0) {
-                const directDesc = [];
-                for (let i = 0; i < descAreas.length; i++) {
-                    const da = descAreas[i];
-                    let anc = [];
-                    try {
-                        const rawAnc = da.getString("ancestors") || da.get("ancestors");
-                        anc = Array.isArray(rawAnc)
-                            ? rawAnc
-                            : (typeof rawAnc === "string" && rawAnc.startsWith("[") ? JSON.parse(rawAnc) : []);
-                    } catch (_) {}
+                const parseAncestors = (raw) => {
+                    if (Array.isArray(raw)) return raw;
+                    if (typeof raw === "string" && raw.startsWith("[")) {
+                        try { return JSON.parse(raw); } catch (_) { }
+                    }
+                    return [];
+                };
+
+                const directDesc = descAreas.filter((da) => {
+                    const anc = parseAncestors(da.getString("ancestors") || da.get("ancestors"));
                     const daUuid = da.getString("openbetaUuid");
                     const idx = anc.indexOf(daUuid);
-                    if (idx > 0 && anc[idx - 1] === uuid) {
-                        directDesc.push(da);
-                    }
-                }
+                    return idx > 0 && anc[idx - 1] === uuid;
+                });
                 childAreas = directDesc.length > 0 ? directDesc : descAreas.slice(0, 24);
             }
-        } catch (_) {}
+        } catch (_) { }
     }
 
     let isDescendantClimbs = false;
@@ -1509,7 +1461,7 @@ function getOrSyncAreaDetail(idOrUuid) {
                 climbs = descClimbs;
                 isDescendantClimbs = true;
             }
-        } catch (_) {}
+        } catch (_) { }
     }
 
     return {
@@ -1622,7 +1574,7 @@ function getOrSyncClimbDetail(idOrUuid) {
             siblingClimbs = (sibResult?.items || [])
                 .filter((c) => c.id !== climbRecord.id)
                 .slice(0, 12);
-        } catch (_) {}
+        } catch (_) { }
     }
 
     return {
@@ -1789,6 +1741,118 @@ function sendOpenBetaGraphQL(query, variables = {}, retries = 2) {
  * @param {number} [options.timeoutSeconds=50] - Safety timeout in seconds (0 = disabled)
  * @returns {object} Sync result statistics
  */
+/**
+ * Read a field from either a PocketBase Record or a plain object.
+ */
+function readSyncRecordField(record, key, fallback = "") {
+    if (!record) return fallback;
+    if (typeof record.getString === "function" && typeof fallback === "string") {
+        return record.getString(key) || fallback;
+    }
+    if (typeof record.get === "function") {
+        const val = record.get(key);
+        return val !== undefined && val !== null ? val : fallback;
+    }
+    const val = record[key];
+    return val !== undefined && val !== null ? val : fallback;
+}
+
+/**
+ * Parse PocketBase or ISO timestamp strings into epoch milliseconds.
+ */
+function parseSyncTimestampMs(value) {
+    if (!value) return 0;
+    const normalized = String(value).trim().replace(" ", "T");
+    const ms = Date.parse(normalized);
+    return Number.isFinite(ms) ? ms : 0;
+}
+
+/**
+ * Aggregate existing climb counts and latest update timestamps per areaUuid.
+ * Used to prioritize oldest unsynced leaf areas before refreshing older synced ones.
+ * @returns {Record<string, { count: number, lastUpdated: string }>}
+ */
+function getClimbSyncStatsByAreaUuid() {
+    const stats = {};
+    try {
+        const rows = arrayOf(new DynamicModel({ areaUuid: "", climbCount: 0, lastUpdated: "" }));
+        $app.db()
+            .select("areaUuid, COUNT(*) as climbCount, MAX(updated) as lastUpdated")
+            .from(POCKET_CLIMBS)
+            .where($dbx.exp("isDeleted = 0 AND areaUuid != ''"))
+            .groupBy("areaUuid")
+            .all(rows);
+        for (let i = 0; i < rows.length; i++) {
+            const uuid = rows[i]?.areaUuid;
+            if (uuid) {
+                stats[uuid] = {
+                    count: Number(rows[i].climbCount) || 0,
+                    lastUpdated: String(rows[i].lastUpdated || ""),
+                };
+            }
+        }
+    } catch (err) {
+        $app.logger().warn("[OpenBeta Climbs Sync] Failed to load climb sync stats; falling back to area timestamps", "error", err);
+    }
+    return stats;
+}
+
+/**
+ * Order leaf areas so unsynced areas run first (oldest to newest),
+ * followed by already-synced areas ordered from oldest-synced to newest-synced.
+ * @param {Array} leafAreas
+ * @param {Record<string, { count: number, lastUpdated: string }>} climbStatsByAreaUuid
+ * @returns {Array}
+ */
+function sortLeafAreasForSync(leafAreas, climbStatsByAreaUuid = {}) {
+    if (!Array.isArray(leafAreas) || leafAreas.length === 0) return [];
+
+    const decorated = leafAreas.map((record, index) => {
+        const uuid = String(readSyncRecordField(record, "openbetaUuid", "")).trim();
+        const name = String(readSyncRecordField(record, "name", ""));
+        const created = String(readSyncRecordField(record, "created", ""));
+        const updated = String(readSyncRecordField(record, "updated", ""));
+        const totalClimbs = Number(readSyncRecordField(record, "totalClimbs", 0)) || 0;
+
+        const climbStats = (uuid && climbStatsByAreaUuid[uuid]) ? climbStatsByAreaUuid[uuid] : null;
+        const syncedClimbCount = climbStats ? (Number(climbStats.count) || 0) : 0;
+
+        const createdMs = parseSyncTimestampMs(created);
+        const updatedMs = parseSyncTimestampMs(updated);
+        const lastClimbUpdatedMs = parseSyncTimestampMs(climbStats?.lastUpdated);
+
+        // An area is unsynced if it has no synced climbs yet and either expects climbs
+        // or has never been updated since creation.
+        const isUnsynced = syncedClimbCount === 0 && (
+            totalClimbs > 0 || !updatedMs || updatedMs === createdMs
+        );
+
+        const sortTimeMs = isUnsynced
+            ? (createdMs || updatedMs)
+            : (Math.max(lastClimbUpdatedMs, updatedMs) || createdMs);
+
+        return { record, index, isUnsynced, sortTimeMs, createdMs, name };
+    });
+
+    decorated.sort((a, b) => {
+        if (a.isUnsynced !== b.isUnsynced) {
+            return a.isUnsynced ? -1 : 1;
+        }
+        if (a.sortTimeMs !== b.sortTimeMs) {
+            return a.sortTimeMs - b.sortTimeMs;
+        }
+        if (a.createdMs !== b.createdMs) {
+            return a.createdMs - b.createdMs;
+        }
+        if (a.name !== b.name) {
+            return a.name.localeCompare(b.name);
+        }
+        return a.index - b.index;
+    });
+
+    return decorated.map((item) => item.record);
+}
+
 function updateClimbsFromOpenBeta(options = {}) {
     const startTime = Date.now();
     const mode = (options.mode === "catalog") ? "catalog" : "areas";
@@ -1813,14 +1877,17 @@ function updateClimbsFromOpenBeta(options = {}) {
                 : String(options.areaUuid).split(",").map((s) => s.trim()).filter(Boolean);
         } else {
             // Find all active leaf areas from PocketBase (enforcing isDeleted = false)
+            // ordered from oldest unsynced to newest
             const leafAreas = $app.findRecordsByFilter(
                 POCKET_AREAS,
                 "isDeleted = false && isLeaf = true",
-                "name",
+                "created",
                 0,
                 0
             ) || [];
-            targetUuids = leafAreas.map((r) => r.getString("openbetaUuid")).filter(Boolean);
+            const climbStatsByAreaUuid = getClimbSyncStatsByAreaUuid();
+            const sortedLeafAreas = sortLeafAreasForSync(leafAreas, climbStatsByAreaUuid);
+            targetUuids = sortedLeafAreas.map((r) => r.getString("openbetaUuid")).filter(Boolean);
         }
 
         totalTargetCount = targetUuids.length;
@@ -1847,7 +1914,7 @@ function updateClimbsFromOpenBeta(options = {}) {
                     areaIdMap[u] = allDbAreas[i].id;
                 }
             }
-        } catch (_) {}
+        } catch (_) { }
 
         while (currentOffset < limitOffset) {
             if (maxDurationMs > 0 && (Date.now() - startTime) >= maxDurationMs) {
@@ -1876,27 +1943,29 @@ function updateClimbsFromOpenBeta(options = {}) {
                     }
                 }
 
-                let batchClimbsCount = 0;
-                let batchPitchesCount = 0;
-
-                for (let a = 0; a < batchAreas.length; a++) {
-                    const cList = Array.isArray(batchAreas[a].climbs) ? batchAreas[a].climbs : [];
-                    batchClimbsCount += cList.length;
-                    for (let c = 0; c < cList.length; c++) {
-                        const pList = Array.isArray(cList[c].pitches) ? cList[c].pitches : [];
-                        batchPitchesCount += pList.length;
-                    }
-                }
+                const batchClimbsCount = batchAreas.reduce((sum, a) => sum + (a.climbs?.length || 0), 0);
+                const batchPitchesCount = batchAreas.reduce(
+                    (sum, a) => sum + (a.climbs || []).reduce((pSum, c) => pSum + (c.pitches?.length || 0), 0),
+                    0
+                );
 
                 if (!dryRun) {
                     $app.runInTransaction((txApp) => {
-                        for (let a = 0; a < batchAreas.length; a++) {
-                            const areaData = batchAreas[a];
-                            const areaUuid = areaData.uuid;
-                            const areaRecordId = areaIdMap[areaUuid] || "";
-                            const climbs = Array.isArray(areaData.climbs) ? areaData.climbs : [];
-                            for (let c = 0; c < climbs.length; c++) {
-                                upsertOpenBetaClimbRecord(climbs[c], areaUuid, areaRecordId, areaData, txApp);
+                        for (const areaData of batchAreas) {
+                            const areaRecordId = areaIdMap[areaData.uuid] || "";
+                            for (const climb of areaData.climbs || []) {
+                                upsertOpenBetaClimbRecord(climb, areaData.uuid, areaRecordId, areaData, txApp);
+                            }
+                            if (areaRecordId) {
+                                try {
+                                    const areaRec = txApp.findRecordById(POCKET_AREAS, areaRecordId);
+                                    if (areaRec) {
+                                        if (typeof areaData.totalClimbs === "number") {
+                                            areaRec.set("totalClimbs", areaData.totalClimbs);
+                                        }
+                                        txApp.save(areaRec);
+                                    }
+                                } catch (_) { }
                             }
                         }
                     });
@@ -1992,27 +2061,19 @@ query GetCatalogLeafAreas($limit: Int!, $offset: Int!) {
                     break;
                 }
 
-                let batchClimbsCount = 0;
-                let batchPitchesCount = 0;
-
-                for (let a = 0; a < returnedAreas.length; a++) {
-                    const cList = Array.isArray(returnedAreas[a].climbs) ? returnedAreas[a].climbs : [];
-                    batchClimbsCount += cList.length;
-                    for (let c = 0; c < cList.length; c++) {
-                        const pList = Array.isArray(cList[c].pitches) ? cList[c].pitches : [];
-                        batchPitchesCount += pList.length;
-                    }
-                }
+                const batchClimbsCount = returnedAreas.reduce((sum, a) => sum + (a.climbs?.length || 0), 0);
+                const batchPitchesCount = returnedAreas.reduce(
+                    (sum, a) => sum + (a.climbs || []).reduce((pSum, c) => pSum + (c.pitches?.length || 0), 0),
+                    0
+                );
 
                 if (!dryRun) {
                     $app.runInTransaction((txApp) => {
-                        for (let a = 0; a < returnedAreas.length; a++) {
-                            const areaObj = returnedAreas[a];
+                        for (const areaObj of returnedAreas) {
                             const areaRecord = upsertOpenBetaAreaRecord(areaObj, null, null, txApp);
                             const areaRecordId = areaRecord?.id || "";
-                            const climbs = Array.isArray(areaObj.climbs) ? areaObj.climbs : [];
-                            for (let c = 0; c < climbs.length; c++) {
-                                upsertOpenBetaClimbRecord(climbs[c], areaObj.uuid, areaRecordId, areaObj, txApp);
+                            for (const climb of areaObj.climbs || []) {
+                                upsertOpenBetaClimbRecord(climb, areaObj.uuid, areaRecordId, areaObj, txApp);
                             }
                         }
                     });
@@ -2068,29 +2129,41 @@ query GetCatalogLeafAreas($limit: Int!, $offset: Int!) {
  * @param {number} limit Max photos to upload in this run (default 10)
  * @returns {{ uploaded: number, remaining: number, errors: string[] }}
  */
-function syncPendingMediaToImgur(limit = 10) {
+function syncPendingMediaToImgur(limit = 10, options = {}) {
     const { getImgurClientId, uploadImageUrlToImgur } = require(`${__hooks}/pages/utils/common.js`);
     const clientId = getImgurClientId();
     if (!clientId) {
         return { uploaded: 0, remaining: 0, error: "Imgur Client-ID not configured" };
     }
 
-    const maxLimit = Math.min(Math.max(parseInt(limit, 10) || 10, 1), 30);
+    const deadlineMs = typeof options?.deadlineMs === "number" && options.deadlineMs > 0 ? options.deadlineMs : 0;
+    const maxLimit = Math.min(Math.max(parseInt(limit, 10) || 10, 1), 50);
+    // Sort by updated,created so failed records touched below move to the back of the queue
+    // instead of blocking newer pending records at offset 0.
     const records = $app.findRecordsByFilter(
         POCKET_CLIMB_MEDIA,
-        "isDeleted = false && mediaUrl !~ 'https://i.imgur.com/'",
-        "created",
+        "isDeleted = false && mediaUrl !~ 'i.imgur.com/'",
+        "updated,created",
         maxLimit,
         0
     ) || [];
 
     let uploaded = 0;
+    let timedOut = false;
     const errors = [];
 
     for (let i = 0; i < records.length; i++) {
+        if (deadlineMs > 0 && Date.now() >= deadlineMs) {
+            timedOut = true;
+            break;
+        }
+
         const rec = records[i];
         const origUrl = rec.getString("originalUrl") || rec.getString("mediaUrl");
-        if (!origUrl) continue;
+        if (!origUrl) {
+            try { $app.save(rec); } catch (_) { }
+            continue;
+        }
 
         let fullUrl = origUrl;
         if (!fullUrl.startsWith("http")) {
@@ -2108,14 +2181,20 @@ function syncPendingMediaToImgur(limit = 10) {
         } else {
             errors.push(`${rec.id}: ${res.error || "upload failed"}`);
             if (res.status === 429) {
-                // Rate limited, stop remaining in this batch
+                // Rate limited, stop remaining in this batch without pushing record to back
                 break;
             }
+            // Touch updated timestamp so non-rate-limit failures move behind unattempted records
+            try { $app.save(rec); } catch (_) { }
         }
 
         // Polite pause between requests to prevent burst rate limit
         if (i < records.length - 1) {
-            try { sleep(1500); } catch (_) {}
+            if (deadlineMs > 0 && (Date.now() + 1500) >= deadlineMs) {
+                timedOut = true;
+                break;
+            }
+            try { sleep(1500); } catch (_) { }
         }
     }
 
@@ -2126,19 +2205,15 @@ function syncPendingMediaToImgur(limit = 10) {
         $app.db()
             .select("COUNT(*) as total")
             .from(POCKET_CLIMB_MEDIA)
-            .where($dbx.exp("isDeleted = 0 AND mediaUrl NOT LIKE 'https://i.imgur.com/%'"))
+            .where($dbx.exp("isDeleted = 0 AND mediaUrl NOT LIKE '%i.imgur.com/%'"))
             .all(remainingCountModel);
         remaining = remainingCountModel[0]?.total || 0;
-    } catch (_) {}
+    } catch (_) { }
 
     return {
         uploaded,
         remaining,
+        timedOut,
         errors,
     };
 }
-
-
-
-
-
