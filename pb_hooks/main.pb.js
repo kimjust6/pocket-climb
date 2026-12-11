@@ -10,32 +10,9 @@ routerUse((e) => {
         ) {
             e.response.header().set("Cache-Control", "public, max-age=31536000, immutable");
         }
-    } catch (_) {}
+    } catch (_) { }
     return e.next();
 });
-
-/**
- * Verify that an incoming sync/cron request is authorized via either
- * PocketBase superuser auth or a configured CRON_SECRET token.
- */
-function isAuthorizedSyncRequest(e, getParam) {
-    if (e.auth && typeof e.auth.isSuperuser === "function" && e.auth.isSuperuser()) {
-        return true;
-    }
-
-    const { getAdminSetting } = require(`${__hooks}/pages/utils/common.js`);
-    const expectedSecret = (process.env.CRON_SECRET || getAdminSetting("CRON_SECRET") || "").trim();
-    if (!expectedSecret) {
-        return false;
-    }
-
-    const authHeader = String(e.request?.headers?.get("Authorization") || "");
-    const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-    const queryToken = String(getParam("token") || getParam("secret") || "").trim();
-    const providedToken = queryToken || bearerToken;
-
-    return Boolean(providedToken && providedToken === expectedSecret);
-}
 
 /**
  * OpenBeta Climbs Sync Endpoint
@@ -50,6 +27,8 @@ function isAuthorizedSyncRequest(e, getParam) {
  * 3. Specific Area: If areaUuid is provided, syncs that area in 1 single HTTP request.
  */
 function handleUpdateClimbsRequest(e) {
+    const { getAdminSetting } = require(`${__hooks}/pages/utils/common.js`);
+    const { isAuthorizedSyncRequest } = require(`${__hooks}/pages/utils/sync-auth.js`);
     const {
         updateClimbsFromOpenBeta,
         getLastClimbsSyncStats,
@@ -63,11 +42,11 @@ function handleUpdateClimbsRequest(e) {
         const info = e.requestInfo();
         query = info?.query || {};
         body = info?.body || {};
-    } catch (_) {}
+    } catch (_) { }
 
     const getParam = (key) => (body && body[key] !== undefined ? body[key] : (query && query[key] !== undefined ? query[key] : undefined));
 
-    if (!isAuthorizedSyncRequest(e, getParam)) {
+    if (!isAuthorizedSyncRequest(e, getParam, getAdminSetting)) {
         return e.json(401, {
             ok: false,
             status: "unauthorized",
@@ -181,26 +160,13 @@ routerAdd("GET", "/api/climbs/update", handleUpdateClimbsRequest);
  * - offset: start offset for pagination
  * - all: "true" to process all areas
  * - timeoutSeconds: safety timeout in seconds (default: 55)
- * - syncMedia: "true" to also sync pending photos to Imgur (default: true if IMGUR_CLIENT_ID is set)
- * - mediaLimit: max photos to sync to Imgur in this run (default: 10)
+ * - syncMedia: "true" to also sync pending photos to Imgur (default: false; prefer /api/sync/media)
+ * - mediaLimit: max photos to sync to Imgur in this run (default: 10, max: 50)
  * - dryRun: "true" to simulate without writing
  */
-function parseSyncRequestContext(e) {
-    let query = {};
-    let body = {};
-    try {
-        const info = e.requestInfo();
-        query = info?.query || {};
-        body = info?.body || {};
-    } catch (_) {}
-
-    const getParam = (key) => (body && body[key] !== undefined ? body[key] : (query && query[key] !== undefined ? query[key] : undefined));
-    const userAgent = String(e.request?.headers?.get("User-Agent") || "");
-    const triggeredBy = userAgent.toLowerCase().includes("cron") ? "cron" : "api";
-    return { getParam, triggeredBy };
-}
-
 function handleUnifiedSyncRequest(e) {
+    const { getAdminSetting } = require(`${__hooks}/pages/utils/common.js`);
+    const { parseSyncRequestContext, isAuthorizedSyncRequest } = require(`${__hooks}/pages/utils/sync-auth.js`);
     const {
         updateClimbsFromOpenBeta,
         getLastClimbsSyncStats,
@@ -212,7 +178,7 @@ function handleUnifiedSyncRequest(e) {
 
     const { getParam, triggeredBy } = parseSyncRequestContext(e);
 
-    if (!isAuthorizedSyncRequest(e, getParam)) {
+    if (!isAuthorizedSyncRequest(e, getParam, getAdminSetting)) {
         return e.json(401, {
             ok: false,
             status: "unauthorized",
@@ -427,10 +393,12 @@ function handleUnifiedSyncRequest(e) {
  * Supported query / body params:
  * - token / secret: CRON_SECRET or superuser bearer token
  * - status: "1" / "true" to return recent sync logs without triggering a run
- * - limit / mediaLimit: max pending photos to upload in this run (default: 10, max: 30)
+ * - limit / mediaLimit: max pending photos to upload in this run (default: 10, max: 50)
  * - timeoutSeconds / timeout: safety timeout in seconds (default: 55)
  */
 function handleMediaSyncRequest(e) {
+    const { getAdminSetting } = require(`${__hooks}/pages/utils/common.js`);
+    const { parseSyncRequestContext, isAuthorizedSyncRequest } = require(`${__hooks}/pages/utils/sync-auth.js`);
     const {
         syncPendingMediaToImgur,
         createSyncLogRecord,
@@ -440,7 +408,7 @@ function handleMediaSyncRequest(e) {
 
     const { getParam, triggeredBy } = parseSyncRequestContext(e);
 
-    if (!isAuthorizedSyncRequest(e, getParam)) {
+    if (!isAuthorizedSyncRequest(e, getParam, getAdminSetting)) {
         return e.json(401, {
             ok: false,
             status: "unauthorized",
@@ -753,7 +721,7 @@ routerAdd("GET", "/api/search", (e) => {
     try {
         const info = e.requestInfo();
         query = info?.query || {};
-    } catch (_) {}
+    } catch (_) { }
 
     const rawQ = String(query.q || query.query || "").trim();
     const cleanQ = sanitizeSearchTerm(rawQ);
@@ -765,7 +733,7 @@ routerAdd("GET", "/api/search", (e) => {
                 search_term: cleanQ,
                 search_category: "climbing_locations",
             }, e.request);
-        } catch (_) {}
+        } catch (_) { }
     }
 
     const results = searchDirectoryItems(cleanQ, country);

@@ -1,11 +1,25 @@
 {
     "description": "DO NOT DELETE THIS FILE. This file is used to keep track of which files have been synced in the most recent deployment. If you delete this file a resync will need to be done (which can take a while) - read more: https://github.com/SamKirkland/FTP-Deploy-Action",
     "version": "1.0.0",
-    "generatedTime": 1795213227073,
+    "generatedTime": 1797006890265,
     "data": [
+        {
+            "type": "file",
+            "name": "package.json",
+            "size": 3386,
+            "hash": "4fab6a85176ff1ac77edb443ac9cdfc328033abe7ea65db83c0c216233994fec"
+        },
+        {
+            "type": "folder",
+            "name": "patches"
+        },
         {
             "type": "folder",
             "name": "pb_public"
+        },
+        {
+            "type": "folder",
+            "name": "pb_migrations"
         },
         {
             "type": "folder",
@@ -114,14 +128,60 @@
         {
             "type": "file",
             "name": "pb_public/js/site-init.js",
-            "size": 2688,
-            "hash": "13481d411cca544dae5c874162894600beabe57e821f2dd53a07912f277a6c02"
+            "size": 3205,
+            "hash": "c4e0d1ac31c78c3f1c8b422344a8ee62fbb49da2643469458e5816ea40baeb7e"
+        },
+        {
+            "type": "folder",
+            "name": "pb_public/js/islands"
         },
         {
             "type": "file",
             "name": "pb_public/js/app-router.js",
-            "size": 17127,
-            "hash": "8a14c291cdc236cefbbbdbd1e644dddb1c49f0b93dc53753c7bd5962927f9754"
+            "size": 17407,
+            "hash": "b84d87442278d52cc45d51d0cb616840c7a07a81cec6421291ad0e2eee67e70f"
+        },
+        {
+            "type": "file",
+            "name": "pb_public/js/islands/openbeta-directory.js",
+            "size": 19539,
+            "hash": "4af23beb5e783415e57e6824473157c9520ef61d41f60dc02baf67a5853f75a9"
+        },
+        {
+            "type": "file",
+            "name": "pb_public/js/islands/login.js",
+            "size": 4757,
+            "hash": "839dfc0b8aee34ab4539208b5168a3e4a4a900399b93666af8a5b14af6594157"
+        },
+        {
+            "type": "file",
+            "name": "pb_public/js/islands/climb-media-modals.js",
+            "size": 26226,
+            "hash": "569c55180da7e18caaf2a3512b30827fc12e351812b7ffd243120348004a2993"
+        },
+        {
+            "type": "file",
+            "name": "pb_public/js/islands/climb-interactive.js",
+            "size": 6545,
+            "hash": "4211d591d4378a34ff676abbab849a21c87db744ae99e1da8579e91de8de79ee"
+        },
+        {
+            "type": "file",
+            "name": "pb_public/js/islands/area-subareas.js",
+            "size": 3694,
+            "hash": "7f0b6df69aff1cf35f61f63a9bfc033eebf16098fba062e50a7a063aefdda295"
+        },
+        {
+            "type": "file",
+            "name": "pb_public/js/islands/area-climbs.js",
+            "size": 14585,
+            "hash": "779d63bdf5867c894db1a0e5479ec2e5edc1fb6709bea8bcb32ca8c69e133c29"
+        },
+        {
+            "type": "file",
+            "name": "pb_migrations/1765469700_add_original_url_to_climb_media.js",
+            "size": 1029,
+            "hash": "e11ab91ec9ac7b5e74e9776b263f180ecfcb571a40b89de97cb4bbaa33d54f3b"
         },
         {
             "type": "file",
@@ -146,8 +206,8 @@
         {
             "type": "file",
             "name": "pb_hooks/main.pb.js",
-            "size": 21164,
-            "hash": "12ebff5bd0b22725b0f3073f6c9f81ff1e34cf0f8773e38e592e26018a9b4e11"
+            "size": 28151,
+            "hash": "880fa214e0858e6ded0e312e35f39609ccd047fb27c1a186d2654010718536b9"
         },
         {
             "type": "folder",
@@ -218,8 +278,8 @@
         {
             "type": "file",
             "name": "pb_hooks/pages/app.css",
-            "size": 126310,
-            "hash": "30195a5e47ccc65d347b60e018d4af6df00f7cd05e99573a5122a7cab0a7a95f"
+            "size": 121603,
+            "hash": "a93a2f5ac095563e73f89bdcb3b5edeebcfd0d8556496d540bd767f0b0669a02"
         },
         {
             "type": "folder",
@@ -249,15 +309,21 @@
         },
         {
             "type": "file",
+            "name": "pb_hooks/pages/utils/sync-auth.js",
+            "size": 2597,
+            "hash": "851665943204eb72701173ca7c70b025477ed0ccc56e86df28a37f3fdc6ce52f"
+        },
+        {
+            "type": "file",
             "name": "pb_hooks/pages/utils/pocket.js",
-            "size": 68605,
-            "hash": "083ae4a947af2986567fe71aea9cc7cce7aa68e867b824ad3194824384207270"
+            "size": 78506,
+            "hash": "0524a5c4b396c47fa58b60c4ff8dd0dc7469f449590ac949fcc07eaa9bf31965"
         },
         {
             "type": "file",
             "name": "pb_hooks/pages/utils/media.js",
-            "size": 11439,
-            "hash": "8708723151822ec225b6acdb8961e6211572f1af80b3e123f3cc343f09e5a433"
+            "size": 14557,
+            "hash": "a640d53757baade4a2f056d163299e2e6a424410425843c4547337ed4f4d24ba"
         },
         {
             "type": "file",
@@ -274,8 +340,8 @@
         {
             "type": "file",
             "name": "pb_hooks/pages/utils/common.js",
-            "size": 68916,
-            "hash": "892efd9c5d0afb134ede90c2d91f8f0f387c450378935570d9d274199b8fe9c0"
+            "size": 72062,
+            "hash": "9e38e9d873ef812664a5d83dca951d177380a14a3312f463705ba128d7726ded"
         },
         {
             "type": "file",
@@ -340,8 +406,8 @@
         {
             "type": "file",
             "name": "pb_hooks/pages/_private/sidebar.ejs",
-            "size": 1441,
-            "hash": "e0663041bffae533f4718e94af2cb65c2878b7dda44714a9a3d1ac7e243dd97a"
+            "size": 1237,
+            "hash": "04a880cffe06d734aae863cdda089edf0c1bcad97aad858d5e831b9437dbe01c"
         },
         {
             "type": "file",
@@ -352,14 +418,14 @@
         {
             "type": "file",
             "name": "pb_hooks/pages/_private/openbeta-directory.ejs",
-            "size": 39406,
-            "hash": "3c4e7675544970639f8862584445891b8468ea638f029a5798d881474264d76e"
+            "size": 40252,
+            "hash": "49c1bca87e79849133401b4c70492a43a38d31ce74c451e70afc76c2faf3c200"
         },
         {
             "type": "file",
             "name": "pb_hooks/pages/_private/navbar.ejs",
-            "size": 3857,
-            "hash": "1a5539d9ce4eff4d0d31461d48978d5101aad83f885592d046cadf2844900d06"
+            "size": 3869,
+            "hash": "09e7cdb0d61cfed69632be15795bf3ff6f159e4d4d238af114bea68397340e46"
         },
         {
             "type": "file",
@@ -382,26 +448,26 @@
         {
             "type": "file",
             "name": "pb_hooks/pages/_private/climb-media-modals.ejs",
-            "size": 33046,
-            "hash": "cdfa901d54a15f69055a5736d8149242c225378dbcac8e736a47c05e3a50bb8c"
+            "size": 8150,
+            "hash": "5f306a15a411bf589c3ba1b179608c8aed7815161039a6c29b4b9f6ba3359c9c"
         },
         {
             "type": "file",
             "name": "pb_hooks/pages/_private/climb-interactive-island.ejs",
-            "size": 17546,
-            "hash": "f20e5fb4805f868f56a4b10ba02b6b8bb66873889ce30378d4d3fe5ae30ba1dd"
+            "size": 11039,
+            "hash": "52110f56e0ed1916f2a489df68e4fea448eb3f48dd9cd791d9454ddc3871b51a"
         },
         {
             "type": "file",
             "name": "pb_hooks/pages/_private/area-subareas-island.ejs",
-            "size": 11069,
-            "hash": "aee25872de6881c0879c34fa6dcf0ec84a9e6da07f8e03a4817014207976442a"
+            "size": 7409,
+            "hash": "a07126242cef9fe261197529a9e32ae99e1359a9ab42b6be0b70b017f409ad03"
         },
         {
             "type": "file",
             "name": "pb_hooks/pages/_private/area-climbs-island.ejs",
-            "size": 48207,
-            "hash": "7901844bc8f4cf216e61b5a008745f470d305b7edcd29ae683dae7db20196321"
+            "size": 33654,
+            "hash": "9b6454b37616cb46ee9824616514a20ace2c16eef2f60a8578a1189633cc1e81"
         },
         {
             "type": "file",
@@ -452,8 +518,8 @@
         {
             "type": "file",
             "name": "pb_hooks/pages/(navbarLayout)/+layout.ejs",
-            "size": 8161,
-            "hash": "648fd844683cbf0685f1596baf9c127e981328a82ee33ce2b99e01866d0aff38"
+            "size": 6892,
+            "hash": "7fdc2b2e0f3970d5a95075c89bdc7e1559714a9a2658fe3adcceda78ada22dd1"
         },
         {
             "type": "file",
@@ -464,8 +530,8 @@
         {
             "type": "file",
             "name": "pb_hooks/pages/(navbarLayout)/login/index.ejs",
-            "size": 26409,
-            "hash": "e52205b4b92e717bbcbdf4023eff4957a98a6c46e5341d802572417145ac0b28"
+            "size": 22758,
+            "hash": "ced206b96bbb605834c2ffecf2207496ee9a98628e53701e64a908693ec72448"
         },
         {
             "type": "folder",
@@ -502,8 +568,8 @@
         {
             "type": "file",
             "name": "pb_hooks/lib/pocketbase-types.ts",
-            "size": 13942,
-            "hash": "e07f64f3aa5d7c3494c9c84d8f98fab9924fd6b0456a7ddaa4d55e4f5f2b819f"
+            "size": 13910,
+            "hash": "83873464d04200a571e58055bea84258a77005727a985336c38202d8675c4ea8"
         }
     ]
 }

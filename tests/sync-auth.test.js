@@ -85,22 +85,22 @@ test('sync endpoints reject unauthenticated requests even when CRON_SECRET is un
 });
 
 test('isAuthorizedSyncRequest accepts valid CRON_SECRET or superuser auth and rejects invalid tokens', () => {
-    const { isAuthorizedSyncRequest } = loadMainHooks('top-secret-123');
+    const { isAuthorizedSyncRequest } = require('../pb_hooks/pages/utils/sync-auth.js');
 
     assert.equal(
-        isAuthorizedSyncRequest(makeEvent({ headers: { Authorization: 'Bearer top-secret-123' } }), () => undefined),
+        isAuthorizedSyncRequest(makeEvent({ headers: { Authorization: 'Bearer top-secret-123' } }), () => undefined, () => 'top-secret-123'),
         true
     );
     assert.equal(
-        isAuthorizedSyncRequest(makeEvent(), (k) => (k === 'token' ? 'top-secret-123' : undefined)),
+        isAuthorizedSyncRequest(makeEvent(), (k) => (k === 'token' ? 'top-secret-123' : undefined), () => 'top-secret-123'),
         true
     );
     assert.equal(
-        isAuthorizedSyncRequest(makeEvent({ auth: { isSuperuser: () => true } }), () => undefined),
+        isAuthorizedSyncRequest(makeEvent({ auth: { isSuperuser: () => true } }), () => undefined, () => 'top-secret-123'),
         true
     );
     assert.equal(
-        isAuthorizedSyncRequest(makeEvent({ headers: { Authorization: 'Bearer wrong' } }), () => undefined),
+        isAuthorizedSyncRequest(makeEvent({ headers: { Authorization: 'Bearer wrong' } }), () => undefined, () => 'top-secret-123'),
         false
     );
 });
