@@ -1,6 +1,7 @@
 <!doctype html>
 <html
     lang="en"
+    prefix="og: https://ogp.me/ns#"
     data-theme="<%= data.theme %>"
     class="<%= data.theme === 'dark' ? 'dark' : '' %>"
 >
@@ -23,11 +24,12 @@
             "
         />
 
+        <% const ogType = data.metadata.find(x => x.name === 'og:type')?.content; %>
         <% data.metadata.forEach(function(ogTag) { %>
-            <% if (ogTag && ogTag.content) { %>
-                <% if (ogTag.name.startsWith('og:') || ogTag.name.startsWith('article:')) { %>
+            <% if (ogTag && ogTag.content && ogTag.name !== 'title' && ogTag.name !== 'url') { %>
+                <% if (ogTag.name.startsWith('og:') || (ogTag.name.startsWith('article:') && ogType === 'article')) { %>
         <meta property="<%= ogTag.name %>" content="<%= ogTag.content %>" />
-                <% } else { %>
+                <% } else if (!ogTag.name.startsWith('article:')) { %>
         <meta name="<%= ogTag.name %>" content="<%= ogTag.content %>" />
                 <% } %>
             <% } %>

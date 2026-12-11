@@ -92,26 +92,41 @@ test('computeClimbGradeMetrics ranks unrated, V-scale, and YDS grades', () => {
     assert.ok(yds512a.difficultyRank > yds59.difficultyRank);
 });
 
-test('applyPageMetadata updates title, description, url, image, and robots', () => {
+test('applyPageMetadata updates title, description, url, type, image, and clears stale image dimensions', () => {
     const metadata = [
         { name: 'title', content: 'Old' },
+        { name: 'og:type', content: 'website' },
+        { name: 'og:image:width', content: '1200' },
+        { name: 'og:image:height', content: '630' },
+        { name: 'og:image:type', content: 'image/png' },
         { name: 'robots', content: 'index, follow' },
     ];
     applyPageMetadata(metadata, {
-        title: 'FAQ | Wiki Bloc',
-        description: 'Helpful FAQ',
-        url: 'https://wiki-bloc.jkim.win/faq',
-        image: 'https://wiki-bloc.jkim.win/og-image.png',
+        title: 'Midnight Lightning (V8) | Wiki Bloc',
+        description: 'Classic boulder problem',
+        url: 'https://wiki-bloc.jkim.win/climb/abc/midnight-lightning',
+        type: 'article',
+        image: 'https://i.imgur.com/example.jpg',
+        imageAlt: 'Midnight Lightning climbing route photo',
         robots: 'noindex, nofollow',
     });
 
     const get = (k) => metadata.find((m) => m.name === k)?.content;
-    assert.equal(get('title'), 'FAQ | Wiki Bloc');
-    assert.equal(get('og:title'), 'FAQ | Wiki Bloc');
-    assert.equal(get('twitter:title'), 'FAQ | Wiki Bloc');
-    assert.equal(get('description'), 'Helpful FAQ');
-    assert.equal(get('og:url'), 'https://wiki-bloc.jkim.win/faq');
-    assert.equal(get('og:image'), 'https://wiki-bloc.jkim.win/og-image.png');
+    assert.equal(get('title'), 'Midnight Lightning (V8) | Wiki Bloc');
+    assert.equal(get('og:title'), 'Midnight Lightning (V8) | Wiki Bloc');
+    assert.equal(get('twitter:title'), 'Midnight Lightning (V8) | Wiki Bloc');
+    assert.equal(get('description'), 'Classic boulder problem');
+    assert.equal(get('og:type'), 'article');
+    assert.equal(get('og:url'), 'https://wiki-bloc.jkim.win/climb/abc/midnight-lightning');
+    assert.equal(get('twitter:url'), undefined);
+    assert.equal(get('og:image'), 'https://i.imgur.com/example.jpg');
+    assert.equal(get('og:image:secure_url'), 'https://i.imgur.com/example.jpg');
+    assert.equal(get('twitter:image'), 'https://i.imgur.com/example.jpg');
+    assert.equal(get('og:image:alt'), 'Midnight Lightning climbing route photo');
+    assert.equal(get('twitter:image:alt'), 'Midnight Lightning climbing route photo');
+    assert.equal(get('og:image:width'), undefined);
+    assert.equal(get('og:image:height'), undefined);
+    assert.equal(get('og:image:type'), undefined);
     assert.equal(get('robots'), 'noindex, nofollow');
 });
 

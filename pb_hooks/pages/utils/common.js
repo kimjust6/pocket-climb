@@ -105,13 +105,35 @@ function setOrUpdateMeta(metadata, name, content) {
 }
 
 /**
+ * Helper to remove a metadata entry by name
+ */
+function removeMeta(metadata, name) {
+    if (!metadata || !Array.isArray(metadata)) return;
+    const idx = metadata.findIndex((m) => m.name === name);
+    if (idx !== -1) {
+        metadata.splice(idx, 1);
+    }
+}
+
+/**
  * Apply standard SEO, OpenGraph, and Twitter Card metadata for a page.
  * @param {Array} metadata
- * @param {{ title?: string, description?: string, url?: string, image?: string, robots?: string }} opts
+ * @param {{ title?: string, description?: string, url?: string, image?: string, imageAlt?: string, imageWidth?: number|string, imageHeight?: number|string, imageType?: string, type?: string, robots?: string }} opts
  */
 function applyPageMetadata(metadata, opts = {}) {
     if (!metadata || !Array.isArray(metadata)) return;
-    const { title, description, url, image, robots } = opts;
+    const {
+        title,
+        description,
+        url,
+        image,
+        imageAlt,
+        imageWidth,
+        imageHeight,
+        imageType,
+        type,
+        robots,
+    } = opts;
 
     if (title) {
         setOrUpdateMeta(metadata, 'title', title);
@@ -126,15 +148,37 @@ function applyPageMetadata(metadata, opts = {}) {
     if (url) {
         setOrUpdateMeta(metadata, 'url', url);
         setOrUpdateMeta(metadata, 'og:url', url);
-        setOrUpdateMeta(metadata, 'twitter:url', url);
+    }
+    if (type) {
+        setOrUpdateMeta(metadata, 'og:type', type);
     }
     if (image) {
         setOrUpdateMeta(metadata, 'og:image', image);
         setOrUpdateMeta(metadata, 'og:image:secure_url', image);
         setOrUpdateMeta(metadata, 'twitter:image', image);
-        if (title) {
-            setOrUpdateMeta(metadata, 'og:image:alt', title);
+        const resolvedAlt = imageAlt || title;
+        if (resolvedAlt) {
+            setOrUpdateMeta(metadata, 'og:image:alt', resolvedAlt);
+            setOrUpdateMeta(metadata, 'twitter:image:alt', resolvedAlt);
         }
+        if (imageWidth) {
+            setOrUpdateMeta(metadata, 'og:image:width', imageWidth);
+        } else {
+            removeMeta(metadata, 'og:image:width');
+        }
+        if (imageHeight) {
+            setOrUpdateMeta(metadata, 'og:image:height', imageHeight);
+        } else {
+            removeMeta(metadata, 'og:image:height');
+        }
+        if (imageType) {
+            setOrUpdateMeta(metadata, 'og:image:type', imageType);
+        } else {
+            removeMeta(metadata, 'og:image:type');
+        }
+    } else if (imageAlt) {
+        setOrUpdateMeta(metadata, 'og:image:alt', imageAlt);
+        setOrUpdateMeta(metadata, 'twitter:image:alt', imageAlt);
     }
     if (robots) {
         setOrUpdateMeta(metadata, 'robots', robots);
@@ -477,16 +521,12 @@ function prepareLoginPageViewData(api, data = {}) {
         const pageDesc = 'Sign in to your account on Wiki Bloc.';
         const canonicalUrl = `${getBaseUrl()}/login`;
 
-        setOrUpdateMeta(data.metadata, 'title', pageTitle);
-        setOrUpdateMeta(data.metadata, 'og:title', pageTitle);
-        setOrUpdateMeta(data.metadata, 'twitter:title', pageTitle);
-        setOrUpdateMeta(data.metadata, 'description', pageDesc);
-        setOrUpdateMeta(data.metadata, 'og:description', pageDesc);
-        setOrUpdateMeta(data.metadata, 'twitter:description', pageDesc);
-        setOrUpdateMeta(data.metadata, 'url', canonicalUrl);
-        setOrUpdateMeta(data.metadata, 'og:url', canonicalUrl);
-        setOrUpdateMeta(data.metadata, 'twitter:url', canonicalUrl);
-        setOrUpdateMeta(data.metadata, 'robots', 'noindex, nofollow');
+        applyPageMetadata(data.metadata, {
+            title: pageTitle,
+            description: pageDesc,
+            url: canonicalUrl,
+            robots: 'noindex, nofollow',
+        });
     }
 
     const oauthProviders = getOAuthProviders();
@@ -1402,22 +1442,18 @@ function applyClimbMetadata(metadata, viewData) {
         ? extractPreviewText(climb.description).slice(0, 160)
         : `${climb.name}${descPieces.length ? " — " + descPieces.join(" • ") : ""} climbing route details, photos, and beta on Wiki Bloc.`;
     const canonicalUrl = `${getBaseUrl()}${canonicalPath}`;
+    const leadImage = climb.media && climb.media.length > 0 && climb.media[0].url
+        ? climb.media[0].url
+        : undefined;
 
-    setOrUpdateMeta(metadata, "title", pageTitle);
-    setOrUpdateMeta(metadata, "og:title", pageTitle);
-    setOrUpdateMeta(metadata, "twitter:title", pageTitle);
-    setOrUpdateMeta(metadata, "description", pageDesc);
-    setOrUpdateMeta(metadata, "og:description", pageDesc);
-    setOrUpdateMeta(metadata, "twitter:description", pageDesc);
-    setOrUpdateMeta(metadata, "url", canonicalUrl);
-    setOrUpdateMeta(metadata, "og:url", canonicalUrl);
-    setOrUpdateMeta(metadata, "twitter:url", canonicalUrl);
-
-    if (climb.media && climb.media.length > 0 && climb.media[0].url) {
-        setOrUpdateMeta(metadata, "og:image", climb.media[0].url);
-        setOrUpdateMeta(metadata, "og:image:secure_url", climb.media[0].url);
-        setOrUpdateMeta(metadata, "twitter:image", climb.media[0].url);
-    }
+    applyPageMetadata(metadata, {
+        title: pageTitle,
+        description: pageDesc,
+        url: canonicalUrl,
+        type: "article",
+        image: leadImage,
+        imageAlt: leadImage ? `${climb.name} climbing route photo` : undefined,
+    });
 }
 
 function applyAreaMetadata(metadata, viewData) {
@@ -1428,15 +1464,12 @@ function applyAreaMetadata(metadata, viewData) {
         : `Explore ${formatNumberWithCommas(viewData.totalClimbs)} rock climbing routes, boulders, and crags in ${viewData.name}.`;
     const canonicalUrl = `${getBaseUrl()}${viewData.canonicalPath}`;
 
-    setOrUpdateMeta(metadata, "title", pageTitle);
-    setOrUpdateMeta(metadata, "og:title", pageTitle);
-    setOrUpdateMeta(metadata, "twitter:title", pageTitle);
-    setOrUpdateMeta(metadata, "description", pageDesc);
-    setOrUpdateMeta(metadata, "og:description", pageDesc);
-    setOrUpdateMeta(metadata, "twitter:description", pageDesc);
-    setOrUpdateMeta(metadata, "url", canonicalUrl);
-    setOrUpdateMeta(metadata, "og:url", canonicalUrl);
-    setOrUpdateMeta(metadata, "twitter:url", canonicalUrl);
+    applyPageMetadata(metadata, {
+        title: pageTitle,
+        description: pageDesc,
+        url: canonicalUrl,
+        type: "article",
+    });
 }
 
 /**
@@ -1591,21 +1624,7 @@ function prepareAreaDetailViewData(params = {}, reqObj = null, data = null) {
     }
 
     if (data?.metadata) {
-        const pageTitle = `${name} Climbing Guide | Wiki Bloc`;
-        const pageDesc = description
-            ? extractPreviewText(description).slice(0, 160)
-            : `Explore ${formatNumberWithCommas(totalClimbs)} rock climbing routes, boulders, and crags in ${name}.`;
-        const canonicalUrl = `${getBaseUrl()}${canonicalPath}`;
-
-        setOrUpdateMeta(data.metadata, "title", pageTitle);
-        setOrUpdateMeta(data.metadata, "og:title", pageTitle);
-        setOrUpdateMeta(data.metadata, "twitter:title", pageTitle);
-        setOrUpdateMeta(data.metadata, "description", pageDesc);
-        setOrUpdateMeta(data.metadata, "og:description", pageDesc);
-        setOrUpdateMeta(data.metadata, "twitter:description", pageDesc);
-        setOrUpdateMeta(data.metadata, "url", canonicalUrl);
-        setOrUpdateMeta(data.metadata, "og:url", canonicalUrl);
-        setOrUpdateMeta(data.metadata, "twitter:url", canonicalUrl);
+        applyAreaMetadata(data.metadata, { name, totalClimbs, description, canonicalPath });
     }
 
     const result = {
@@ -1791,33 +1810,7 @@ function prepareClimbDetailViewData(params = {}, reqObj = null, data = null) {
     }
 
     if (data?.metadata) {
-        const gradeSuffix = climb.primaryGrade ? ` (${climb.primaryGrade})` : "";
-        const areaSuffix = parentArea ? ` — ${parentArea.name}` : "";
-        const pageTitle = `${climb.name}${gradeSuffix}${areaSuffix} | Wiki Bloc`;
-        const descPieces = [];
-        if (climb.primaryGrade) descPieces.push(climb.primaryGrade);
-        if (climb.disciplines.length > 0) descPieces.push(climb.disciplines.join(", "));
-        if (parentArea) descPieces.push(`in ${parentArea.name}`);
-        const pageDesc = climb.description
-            ? extractPreviewText(climb.description).slice(0, 160)
-            : `${climb.name}${descPieces.length ? " — " + descPieces.join(" • ") : ""} climbing route details, photos, and beta on Wiki Bloc.`;
-        const canonicalUrl = `${getBaseUrl()}${canonicalPath}`;
-
-        setOrUpdateMeta(data.metadata, "title", pageTitle);
-        setOrUpdateMeta(data.metadata, "og:title", pageTitle);
-        setOrUpdateMeta(data.metadata, "twitter:title", pageTitle);
-        setOrUpdateMeta(data.metadata, "description", pageDesc);
-        setOrUpdateMeta(data.metadata, "og:description", pageDesc);
-        setOrUpdateMeta(data.metadata, "twitter:description", pageDesc);
-        setOrUpdateMeta(data.metadata, "url", canonicalUrl);
-        setOrUpdateMeta(data.metadata, "og:url", canonicalUrl);
-        setOrUpdateMeta(data.metadata, "twitter:url", canonicalUrl);
-
-        if (climb.media && climb.media.length > 0 && climb.media[0].url) {
-            setOrUpdateMeta(data.metadata, "og:image", climb.media[0].url);
-            setOrUpdateMeta(data.metadata, "og:image:secure_url", climb.media[0].url);
-            setOrUpdateMeta(data.metadata, "twitter:image", climb.media[0].url);
-        }
+        applyClimbMetadata(data.metadata, { climb, parentArea, canonicalPath });
     }
 
     const result = {

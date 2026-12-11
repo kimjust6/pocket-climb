@@ -80,16 +80,10 @@ module.exports = function (api) {
             { name: 'og:site_name', content: siteTitle },
             { name: 'og:locale', content: 'en_CA' },
 
-            // Encourage connection—author details
+            // Author
             { name: 'author', content: siteConfig.authorName },
-            {
-                name: 'article:author',
-                content: siteConfig.authorUrl,
-            },
-            { name: 'article:author:name', content: siteConfig.authorName },
-            { name: 'article:publisher', content: `${siteConfig.authorUrl}/` },
 
-            // Twitter Card metadata (optional, but helpful)
+            // Twitter Card metadata
             { name: 'twitter:card', content: 'summary_large_image' },
             { name: 'twitter:site', content: siteConfig.twitterHandle },
             { name: 'twitter:creator', content: siteConfig.twitterHandle },
@@ -106,8 +100,8 @@ module.exports = function (api) {
                 content: `${baseUrl}/og-image.png`,
             },
             {
-                name: 'twitter:url',
-                content: pageUrl,
+                name: 'twitter:image:alt',
+                content: `${siteTitle} Cover`,
             },
         ],
         theme: cookieValue,
