@@ -167,12 +167,6 @@ function registerNewUser({ email, password, name }) {
     }
 }
 
-/**
- * Get a single area record by OpenBeta UUID or PocketBase ID
- * @param {string} uuidOrId
- * @returns {Record|null}
- */
-
 module.exports = {
     findUserByIdentity,
     authenticateUserWithPassword,

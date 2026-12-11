@@ -52,8 +52,6 @@ module.exports = {
     getClimbs,
     getPitchesByClimbId,
     getTicksByClimbId,
-    getOrganizations,
-    getClimbMedia,
     getClimbMediaByClimbIds,
     getClimbMediaById,
     getLatestSyncedMedia,
@@ -342,54 +340,6 @@ function getTicksByClimbId(climbIdOrUuid) {
         0,
         0,
         { climbIdOrUuid }
-    ) || [];
-}
-
-/**
- * Get climbing organizations
- * @param {string} areaId - Optional PocketBase area ID
- * @returns {Array<Record>}
- */
-function getOrganizations(areaId = "") {
-    let filter = "isDeleted = false";
-    const filterParams = {};
-    if (areaId) {
-        filter += " && areas ~ {:areaId}";
-        filterParams.areaId = areaId;
-    }
-    return $app.findRecordsByFilter(
-        POCKET_ORGANIZATIONS,
-        filter,
-        "displayName",
-        0,
-        0,
-        filterParams
-    ) || [];
-}
-
-/**
- * Get media associated with a climb or area
- * @param {{ climbId?: string, areaId?: string }} params
- * @returns {Array<Record>}
- */
-function getClimbMedia({ climbId = "", areaId = "" } = {}) {
-    let filter = "isDeleted = false";
-    const filterParams = {};
-    if (climbId) {
-        filter += " && climb = {:climbId}";
-        filterParams.climbId = climbId;
-    }
-    if (areaId) {
-        filter += " && area = {:areaId}";
-        filterParams.areaId = areaId;
-    }
-    return $app.findRecordsByFilter(
-        POCKET_CLIMB_MEDIA,
-        filter,
-        "-uploadTime,-created",
-        0,
-        0,
-        filterParams
     ) || [];
 }
 

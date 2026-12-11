@@ -35,28 +35,6 @@ function trackGAEvent(eventName, eventParams = {}, req = null) {
     return _trackGAEventBase(eventName, eventParams, req, extractCookiesMap);
 }
 
-function formatDateTime(date) {
-    const months = [
-        'Jan',
-        'Feb',
-        'Mar',
-        'Apr',
-        'May',
-        'Jun',
-        'Jul',
-        'Aug',
-        'Sep',
-        'Oct',
-        'Nov',
-        'Dec',
-    ]
-
-    const month = months[date.getMonth()]
-    const day = date.getDate().toString().padStart(2, '0')
-    const year = date.getFullYear()
-    return `${month} ${day}, ${year}`
-}
-
 function getBaseUrl() {
     try {
         if (typeof $app !== 'undefined' && $app?.settings) {
@@ -1870,7 +1848,6 @@ function prepareClimbDetailViewData(params = {}, reqObj = null, data = null) {
 }
 
 module.exports = {
-    formatDateTime,
     getAdminSetting,
     getImgurClientId,
     normalizeImgurUrl,

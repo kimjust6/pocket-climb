@@ -14,7 +14,6 @@
     "push": "node scripts/push.mjs my-blog",
     "push:code": "npx phio deploy my-blog -e pb_data \"pb_data/**/*\" \"*.db*\"",
     "migrate:prod": "PB_TARGET_URL=https://wiki-bloc.jkim.win node -e \"import('./scripts/setup-openbeta-collections.mjs').then(m=>m.setupCollections({url:'https://wiki-bloc.jkim.win'}))\"",
-    "migrate:up": "pocketbase migrate up --dir=pb_data",
     "login": "npx phio login",
     "postinstall": "patch-package",
     "update": "pocketbase update",

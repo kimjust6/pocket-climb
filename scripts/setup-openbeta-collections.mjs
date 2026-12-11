@@ -105,22 +105,6 @@ export async function setupCollections({
     await pb.collection('_superusers').authWithPassword(username, password)
     console.log(`Connected to PocketBase at ${url}`)
 
-    // Remove legacy Zendesk collections if present
-    const legacyZendeskCollections = [
-        'zendesk_tickets',
-        'zendeskuser_discorduser',
-        'zendesk_organizations',
-    ]
-    for (const colName of legacyZendeskCollections) {
-        try {
-            const col = await pb.collections.getOne(colName)
-            await pb.collections.delete(col.id)
-            console.log(`  * Deleted legacy Zendesk collection: ${colName}`)
-        } catch (_) {
-            // Already removed
-        }
-    }
-
     const usersCol = await pb.collections.getOne('users')
 
     // 1. Create/Update `areas`

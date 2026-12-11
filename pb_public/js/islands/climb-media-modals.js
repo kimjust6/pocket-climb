@@ -381,19 +381,6 @@
         if (uploadSubmitBtn) uploadSubmitBtn.disabled = !IMGUR_CLIENT_ID;
     }
 
-    function fileToBase64(file) {
-        return new Promise(function (resolve, reject) {
-            const reader = new FileReader();
-            reader.onload = function () {
-                const raw = String(reader.result || '');
-                const commaIdx = raw.indexOf(',');
-                resolve(commaIdx >= 0 ? raw.slice(commaIdx + 1) : raw);
-            };
-            reader.onerror = function () { reject(new Error('Could not read file.')); };
-            reader.readAsDataURL(file);
-        });
-    }
-
     async function uploadDirectToImgur(file, title) {
         const fd = new FormData();
         fd.append('image', file);
@@ -432,29 +419,17 @@
         setUploadStatus(true, 'Uploading image to Imgur...');
 
         try {
-            let serverPayload = null;
-            try {
-                const imgurData = await uploadDirectToImgur(selectedFile, activeUploadClimbName);
-                const mime = String(imgurData.type || selectedFile.type || '');
-                const format = mime.includes('/') ? mime.split('/')[1] : '';
-                serverPayload = {
-                    mediaUrl: imgurData.link,
-                    width: imgurData.width || selectedFileDims.width || 0,
-                    height: imgurData.height || selectedFileDims.height || 0,
-                    size: imgurData.size || selectedFile.size || 0,
-                    format: format,
-                    imgurId: imgurData.id || ''
-                };
-            } catch (directErr) {
-                // Local dev origins (localhost / 127.0.0.1) or CORS blocks may get 403 from Imgur; fallback via server
-                const shouldFallbackToServer = !directErr.status || directErr.status === 403 || directErr.status === 429;
-                if (!shouldFallbackToServer) {
-                    throw directErr;
-                }
-                setUploadStatus(true, 'Retrying upload via server...');
-                const base64 = await fileToBase64(selectedFile);
-                serverPayload = { imageBase64: base64 };
-            }
+            const imgurData = await uploadDirectToImgur(selectedFile, activeUploadClimbName);
+            const mime = String(imgurData.type || selectedFile.type || '');
+            const format = mime.includes('/') ? mime.split('/')[1] : '';
+            const serverPayload = {
+                mediaUrl: imgurData.link,
+                width: imgurData.width || selectedFileDims.width || 0,
+                height: imgurData.height || selectedFileDims.height || 0,
+                size: imgurData.size || selectedFile.size || 0,
+                format: format,
+                imgurId: imgurData.id || ''
+            };
 
             setUploadStatus(true, 'Saving photo to climb...');
             const saveRes = await fetch('/api/climbs/' + encodeURIComponent(activeUploadClimbId) + '/media', {
