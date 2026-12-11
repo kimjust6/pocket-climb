@@ -1168,11 +1168,11 @@ homepage_settings = [
     ("SITE_DESCRIPTION", "An open source community drive wiki that provides information on climbs", "HOMEPAGE"),
     ("SITE_BASE_URL", "https://wiki-bloc.jkim.win", "HOMEPAGE"),
     ("SITE_AUTHOR", "Justin Kim", "HOMEPAGE"),
-    ("SITE_AUTHOR_URL", "https://www.justink.dev", "HOMEPAGE"),
+    ("SITE_AUTHOR_URL", "https://www.jkim.win", "HOMEPAGE"),
     ("SITE_TWITTER_HANDLE", "@MatchaLatteTea", "HOMEPAGE"),
     ("SITE_COPYRIGHT", "Justin K. All rights reserved.", "HOMEPAGE"),
     ("HERO_SOCIAL_LINKS", json.dumps([
-        {"name": "Portfolio", "icon": "fa-solid fa-laptop-code", "url": "https://www.justink.dev"},
+        {"name": "Portfolio", "icon": "fa-solid fa-laptop-code", "url": "https://www.jkim.win"},
         {"name": "GitHub", "icon": "fa-brands fa-github", "url": "https://github.com/kimjust6"},
         {"name": "Instagram", "icon": "fa-brands fa-instagram", "url": "https://instagram.com/milklatteteas"},
         {"name": "Bluesky", "icon": "fa-brands fa-bluesky", "url": "https://bsky.app/profile/milklattetea.bsky.social"}
