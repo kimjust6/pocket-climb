@@ -1,5 +1,5 @@
 // Wiki Bloc Service Worker - Static Asset & Image Caching Only (HTML/Theme is never cached)
-const CACHE_VERSION = 'v8';
+const CACHE_VERSION = 'v9';
 const STATIC_CACHE = `justin-static-${CACHE_VERSION}`;
 const IMAGES_CACHE = `justin-images-${CACHE_VERSION}`;
 
@@ -8,12 +8,12 @@ const PRECACHE_ASSETS = [
     '/js/vue.global.prod.js',
     '/js/vue-router.global.prod.js',
     '/js/app-router.js',
-    '/site.webmanifest',
-    '/favicon.svg',
-    '/favicon-32x32.png',
-    '/favicon-16x16.png',
-    '/apple-touch-icon.png',
-    '/icon-192.png',
+    '/site.webmanifest?v=2',
+    '/favicon.svg?v=2',
+    '/favicon-32x32.png?v=2',
+    '/favicon-16x16.png?v=2',
+    '/apple-touch-icon.png?v=2',
+    '/icon-192.png?v=2',
     '/og-image.png'
 ];
 
