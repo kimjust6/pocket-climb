@@ -7,9 +7,10 @@
 <div class="hero bg-base-100 not-prose bg-cover bg-center -mt-16">
     <div class="hero-content pt-24 lg:pt-36 text-center text-base-content">
         <div class="max-w-4xl bg-base-100/60 backdrop-blur-lg md:p-8 rounded-xl">
-            <a href="/" class="no-underline" aria-label="Go to Homepage">
-                <h1 class="text-5xl font-bold text-accent">
-                    <%= siteConfig.siteTitle || (data.metadata.find(meta=> meta.name === "og:site_name"))?.content %>
+            <a href="/" class="no-underline inline-block" aria-label="Go to Homepage">
+                <h1 class="text-4xl sm:text-5xl font-bold leading-none text-accent inline-flex items-center justify-center gap-3 whitespace-nowrap">
+                    <%- include('logo-svg.ejs', { svgClass: 'h-[0.75em] w-auto shrink-0' }) %>
+                    <span><%= siteConfig.siteTitle || (data.metadata.find(meta=> meta.name === "og:site_name"))?.content %></span>
                 </h1>
             </a>
             <nav class="py-6 lg:py-12" aria-label="Social links">
