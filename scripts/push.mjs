@@ -16,7 +16,6 @@ const instanceName = filteredArgs[0] || process.env.PHIO_INSTANCE || 'my-blog'
 
 const INSTANCE_URLS = {
     'my-blog': process.env.PB_PROD_URL || 'https://wiki-bloc.jkim.win',
-    'mlt-blog': process.env.MLT_BLOG_URL || 'https://mlt-blog.pockethost.io',
 }
 
 const targetUrl =

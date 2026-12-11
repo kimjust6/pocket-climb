@@ -11,7 +11,6 @@
     "build": "npm run build:css",
     "check": "node -c pb_hooks/main.pb.js && node -c pb_hooks/mcp.pb.js && node -c pb_hooks/pocketpages.pb.js && node -c pb_hooks/pages/utils/common.js && node -c pb_hooks/pages/utils/analytics.js && node -c pb_hooks/pages/utils/media.js && node -c pb_hooks/pages/utils/markdown.js && node -c pb_hooks/pages/utils/pocket.js && node -c pb_hooks/pages/utils/auth-queries.js && node -c pb_hooks/pages/utils/sync-logs.js && node -c pb_hooks/pages/utils/constants.js && node -c pb_public/js/site-init.js && node -c pb_public/js/islands/login.js && node -c pb_public/js/islands/openbeta-directory.js && node -c pb_public/js/islands/area-subareas.js && node -c pb_public/js/islands/area-climbs.js && node -c pb_public/js/islands/climb-interactive.js && node -c pb_public/js/islands/climb-media-modals.js",
     "test": "node --test tests/*.test.js",
-    "push2": "node scripts/push.mjs mlt-blog",
     "push": "node scripts/push.mjs my-blog",
     "push:code": "npx phio deploy my-blog -e pb_data \"pb_data/**/*\" \"*.db*\"",
     "migrate:prod": "PB_TARGET_URL=https://wiki-bloc.jkim.win node -e \"import('./scripts/setup-openbeta-collections.mjs').then(m=>m.setupCollections({url:'https://wiki-bloc.jkim.win'}))\"",

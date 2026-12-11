@@ -56,6 +56,7 @@ module.exports = {
     getClimbMedia,
     getClimbMediaByClimbIds,
     getClimbMediaById,
+    getLatestSyncedMedia,
     createClimbMediaRecord,
     softDeleteClimbMediaRecord,
     getOrSyncAreaDetail,
@@ -425,6 +426,83 @@ function getClimbMediaByClimbIds(climbIds = []) {
         }
     }
     return results;
+}
+
+/**
+ * Fetch the latest synced non-deleted climb_media records with their associated climb & area records
+ * @param {number} [limit=12]
+ * @returns {{ mediaRecords: Array<Record>, climbsById: object, areasById: object }}
+ */
+function getLatestSyncedMedia(limit = 12) {
+    const maxLimit = Math.min(Math.max(parseInt(limit, 10) || 12, 1), 24);
+    let mediaRecords = [];
+    try {
+        mediaRecords = $app.findRecordsByFilter(
+            POCKET_CLIMB_MEDIA,
+            "isDeleted = false && mediaUrl != ''",
+            "-created,-uploadTime",
+            maxLimit,
+            0
+        ) || [];
+    } catch (err) {
+        $app.logger().error("Failed to query latest synced media", "error", err);
+        mediaRecords = [];
+    }
+
+    const fetchByIds = (collectionName, ids) => {
+        const map = {};
+        const uniqueIds = Array.from(new Set((ids || []).map((id) => String(id || "").trim()).filter(Boolean)));
+        if (uniqueIds.length === 0) return map;
+
+        const chunkSize = 40;
+        for (let start = 0; start < uniqueIds.length; start += chunkSize) {
+            const chunk = uniqueIds.slice(start, start + chunkSize);
+            const filterParams = {};
+            const clauses = chunk.map((id, i) => {
+                filterParams[`id${i}`] = id;
+                return `id = {:id${i}}`;
+            }).join(" || ");
+
+            try {
+                const batch = $app.findRecordsByFilter(
+                    collectionName,
+                    `isDeleted = false && (${clauses})`,
+                    "",
+                    0,
+                    0,
+                    filterParams
+                ) || [];
+                for (let i = 0; i < batch.length; i++) {
+                    map[batch[i].id] = batch[i];
+                }
+            } catch (err) {
+                $app.logger().error(`Failed to batch query ${collectionName}`, "error", err);
+            }
+        }
+        return map;
+    };
+
+    const climbIds = mediaRecords.map((m) => m.getString("climb"));
+    const climbsById = fetchByIds(POCKET_CLIMBS, climbIds);
+
+    const areaIds = [];
+    for (let i = 0; i < mediaRecords.length; i++) {
+        const areaId = mediaRecords[i].getString("area");
+        if (areaId) areaIds.push(areaId);
+        const climbId = mediaRecords[i].getString("climb");
+        const climbRec = climbId ? climbsById[climbId] : null;
+        if (climbRec) {
+            const climbAreaId = climbRec.getString("area");
+            if (climbAreaId) areaIds.push(climbAreaId);
+        }
+    }
+    const areasById = fetchByIds(POCKET_AREAS, areaIds);
+
+    return {
+        mediaRecords,
+        climbsById,
+        areasById,
+    };
 }
 
 /**

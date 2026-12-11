@@ -17,6 +17,10 @@
             const allUsa = ref(rawData.allUsa || null);
             const matchingCrags = ref(rawData.matchingSubAreas || []);
             const matchingClimbs = ref(rawData.matchingClimbs || []);
+            const latestPhotos = ref(rawData.latestPhotos || []);
+            const activePhotoIndex = ref(-1);
+            const visiblePhotoIds = ref({});
+            const loadedPhotoIds = ref({});
             const quickNavLinks = ref(rawData.quickNavLinks || []);
             const stats = ref(rawData.stats || {});
             const activeTab = ref('all'); // 'all' | 'climbs' | 'crags' | 'locations'
@@ -24,6 +28,7 @@
 
             let searchDebounceTimer = null;
             let currentSearchAbort = null;
+            let photoObserver = null;
 
             // Read initial country from URL search params or embedded data
             let initialCountry = 'ALL';
@@ -300,8 +305,114 @@
                 return totalResultsCount.value > 0;
             });
 
+            const activePhoto = computed(() => {
+                if (activePhotoIndex.value < 0 || activePhotoIndex.value >= latestPhotos.value.length) {
+                    return null;
+                }
+                return latestPhotos.value[activePhotoIndex.value] || null;
+            });
+
+            function openPhotoLightbox(idx) {
+                if (!latestPhotos.value.length) return;
+                activePhotoIndex.value = Math.max(0, Math.min(idx, latestPhotos.value.length - 1));
+                const modal = document.getElementById('latest-photos-lightbox-modal');
+                if (modal && typeof modal.showModal === 'function' && !modal.open) {
+                    modal.showModal();
+                }
+            }
+
+            function closePhotoLightbox() {
+                const modal = document.getElementById('latest-photos-lightbox-modal');
+                if (modal && modal.open && typeof modal.close === 'function') {
+                    modal.close();
+                }
+                activePhotoIndex.value = -1;
+            }
+
+            function onPhotoLightboxClose() {
+                activePhotoIndex.value = -1;
+            }
+
+            function prevPhoto() {
+                if (!latestPhotos.value.length) return;
+                activePhotoIndex.value = activePhotoIndex.value <= 0
+                    ? latestPhotos.value.length - 1
+                    : activePhotoIndex.value - 1;
+            }
+
+            function scrollPhotosCarousel(direction) {
+                const track = document.getElementById('latest-photos-carousel');
+                if (!track) return;
+                const step = Math.max(240, Math.round(track.clientWidth * 0.8));
+                track.scrollBy({ left: direction * step, behavior: 'smooth' });
+            }
+
+            function nextPhoto() {
+                if (!latestPhotos.value.length) return;
+                activePhotoIndex.value = activePhotoIndex.value >= latestPhotos.value.length - 1
+                    ? 0
+                    : activePhotoIndex.value + 1;
+            }
+
+            function onPhotoLoad(photo) {
+                if (!photo || !photo.id) return;
+                loadedPhotoIds.value = { ...loadedPhotoIds.value, [photo.id]: true };
+            }
+
+            function initPhotoLazyObserver() {
+                if (!latestPhotos.value.length) return;
+                if (typeof IntersectionObserver === 'undefined') {
+                    const all = {};
+                    latestPhotos.value.forEach((p) => { if (p && p.id) all[p.id] = true; });
+                    visiblePhotoIds.value = all;
+                    return;
+                }
+
+                photoObserver = new IntersectionObserver((entries) => {
+                    let changed = false;
+                    const next = { ...visiblePhotoIds.value };
+                    entries.forEach((entry) => {
+                        if (!entry.isIntersecting) return;
+                        const id = entry.target.getAttribute('data-lazy-photo-id');
+                        if (id && !next[id]) {
+                            next[id] = true;
+                            changed = true;
+                        }
+                        if (photoObserver) photoObserver.unobserve(entry.target);
+                    });
+                    if (changed) {
+                        visiblePhotoIds.value = next;
+                    }
+                }, { rootMargin: '150px' });
+
+                const targets = document.querySelectorAll('[data-lazy-photo-id]');
+                targets.forEach((el) => photoObserver.observe(el));
+            }
+
+            function onPhotoError(photo, evt) {
+                const img = evt && evt.target;
+                if (!img || !photo || !photo.fallbackUrl) return;
+                if (img.src !== photo.fallbackUrl && img.getAttribute('data-fallback-applied') !== 'true') {
+                    img.setAttribute('data-fallback-applied', 'true');
+                    img.src = photo.fallbackUrl;
+                }
+            }
+
+            function handlePhotoKeydown(evt) {
+                if (activePhotoIndex.value < 0) return;
+                if (evt.key === 'ArrowLeft') {
+                    evt.preventDefault();
+                    prevPhoto();
+                } else if (evt.key === 'ArrowRight') {
+                    evt.preventDefault();
+                    nextPhoto();
+                }
+            }
+
             onMounted(() => {
                 window.addEventListener('popstate', handlePopState);
+                window.addEventListener('keydown', handlePhotoKeydown);
+                initPhotoLazyObserver();
                 if (initialQuery.trim() && matchingCrags.value.length === 0 && matchingClimbs.value.length === 0) {
                     fetchSearchResults(initialQuery, countryFilter.value);
                 }
@@ -309,6 +420,11 @@
 
             onUnmounted(() => {
                 window.removeEventListener('popstate', handlePopState);
+                window.removeEventListener('keydown', handlePhotoKeydown);
+                if (photoObserver) {
+                    photoObserver.disconnect();
+                    photoObserver = null;
+                }
                 clearTimeout(searchDebounceTimer);
                 if (currentSearchAbort) {
                     currentSearchAbort.abort();
@@ -325,6 +441,19 @@
                 isSearching,
                 matchingCrags,
                 matchingClimbs,
+                latestPhotos,
+                activePhotoIndex,
+                activePhoto,
+                visiblePhotoIds,
+                loadedPhotoIds,
+                openPhotoLightbox,
+                closePhotoLightbox,
+                onPhotoLightboxClose,
+                prevPhoto,
+                nextPhoto,
+                scrollPhotosCarousel,
+                onPhotoLoad,
+                onPhotoError,
                 displayedInternational,
                 displayedUsa,
                 locationResultsCount,

@@ -959,6 +959,7 @@ function prepareHomepageDirectoryViewData(params = {}, reqObj = null, data = nul
 
     // Query database catalog counts directly from PocketBase SQLite tables
     const dbStats = getDatabaseCatalogStats(usaUuid);
+    const latestPhotos = prepareLatestPhotosViewData(12);
 
     // If user entered a search query, search deep areas/crags and climbs in the DB
     let matchingSubAreas = [];
@@ -1002,12 +1003,87 @@ function prepareHomepageDirectoryViewData(params = {}, reqObj = null, data = nul
             : null,
         matchingSubAreas,
         matchingClimbs,
+        latestPhotos,
         hasResults:
             internationalCountries.length > 0 ||
             usaStates.length > 0 ||
             matchingSubAreas.length > 0 ||
             matchingClimbs.length > 0
     };
+}
+
+/**
+ * Format a climb_media record with optional climb & area records into a homepage Latest Photos card item
+ * @param {Record} mediaRec
+ * @param {Record|null} climbRec
+ * @param {Record|null} areaRec
+ * @returns {object|null}
+ */
+function formatLatestPhotoItem(mediaRec, climbRec = null, areaRec = null) {
+    const formatted = formatClimbMediaItem(mediaRec);
+    if (!formatted || !formatted.url) return null;
+
+    const getStr = (rec, field) => (rec && typeof rec.getString === "function" ? rec.getString(field) || "" : (rec?.[field] || ""));
+    const climbName = getStr(climbRec, "name");
+    const climbUrl = climbRec && climbRec.id ? buildClimbUrl(climbRec.id, climbName) : "";
+    const grade = climbRec ? (buildGradeDetails(climbRec).primaryGrade || "") : "";
+
+    const areaName = getStr(areaRec, "name");
+    const areaUrl = areaRec && areaRec.id ? buildAreaUrl(areaRec.id, areaName) : "";
+
+    const pathTokens = areaRec
+        ? parseJsonArrayField(areaRec, "pathTokens")
+        : (climbRec ? parseJsonArrayField(climbRec, "pathTokens") : []);
+    const locationSummary = pathTokens.length > 0
+        ? pathTokens.slice(-2).join(" › ")
+        : areaName;
+
+    const createdRaw = getStr(mediaRec, "created");
+    const syncedAt = formatClimbMediaDate(createdRaw) || formatted.uploadTime || "";
+
+    return {
+        id: formatted.id,
+        url: formatted.url,
+        fallbackUrl: formatted.fallbackUrl,
+        width: formatted.width,
+        height: formatted.height,
+        username: formatted.username,
+        uploadTime: formatted.uploadTime,
+        syncedAt,
+        title: climbName || areaName || "Climbing Photo",
+        targetUrl: climbUrl || areaUrl || "/",
+        climbName,
+        climbUrl,
+        grade,
+        areaName,
+        areaUrl,
+        locationSummary,
+    };
+}
+
+/**
+ * Prepare latest synced photos view data for the homepage
+ * @param {number} [limit=12]
+ * @returns {Array<object>}
+ */
+function prepareLatestPhotosViewData(limit = 12) {
+    const { getLatestSyncedMedia } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { mediaRecords, climbsById, areasById } = getLatestSyncedMedia(limit);
+    const items = [];
+
+    for (let i = 0; i < mediaRecords.length; i++) {
+        const mediaRec = mediaRecords[i];
+        const climbId = typeof mediaRec.getString === "function" ? mediaRec.getString("climb") : (mediaRec.climb || "");
+        const climbRec = climbId ? (climbsById[climbId] || null) : null;
+        const areaId = (typeof mediaRec.getString === "function" ? mediaRec.getString("area") : (mediaRec.area || ""))
+            || (climbRec && typeof climbRec.getString === "function" ? climbRec.getString("area") : (climbRec?.area || ""));
+        const areaRec = areaId ? (areasById[areaId] || null) : null;
+
+        const item = formatLatestPhotoItem(mediaRec, climbRec, areaRec);
+        if (item) items.push(item);
+    }
+
+    return items;
 }
 
 /**
@@ -1824,6 +1900,8 @@ module.exports = {
     searchDirectoryItems,
     prepareSiteAndHeroViewData,
     prepareHomepageDirectoryViewData,
+    formatLatestPhotoItem,
+    prepareLatestPhotosViewData,
     prepareAreaDetailViewData,
     prepareClimbDetailViewData,
     computeClimbGradeMetrics

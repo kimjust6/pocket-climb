@@ -17,6 +17,7 @@ const {
     formatNumberWithCommas,
     computeClimbGradeMetrics,
     applyPageMetadata,
+    formatLatestPhotoItem,
 } = require('../pb_hooks/pages/utils/common.js');
 
 test('sanitizeSearchTerm strips HTML, rejects sensitive patterns, and caps length', () => {
@@ -113,4 +114,55 @@ test('applyPageMetadata updates title, description, url, image, and robots', () 
     assert.equal(get('og:image'), 'https://wiki-bloc.jkim.win/og-image.png');
     assert.equal(get('robots'), 'noindex, nofollow');
 });
+
+test('formatLatestPhotoItem resolves media URLs, climb/area links, grades, and location summaries', () => {
+    const makeRecord = (id, fields) => ({
+        id,
+        getString: (k) => {
+            const val = fields[k];
+            if (val === undefined || val === null) return '';
+            return typeof val === 'string' ? val : JSON.stringify(val);
+        },
+        getInt: (k) => parseInt(fields[k], 10) || 0,
+        get: (k) => fields[k],
+    });
+
+    const mediaRec = makeRecord('med1', {
+        mediaUrl: '/u/abc/photo.png',
+        username: 'climber1',
+        uploadTime: '1745591273779',
+        created: '2026-11-02 05:56:37.000Z',
+        width: 800,
+        height: 600,
+    });
+    const climbRec = makeRecord('clm1', {
+        name: 'The Bear',
+        gradeYds: '5.12d',
+        pathTokens: ['Canada', 'Ontario', 'Main Wall'],
+    });
+    const areaRec = makeRecord('are1', {
+        name: 'Main Wall',
+        pathTokens: ['Canada', 'Ontario', 'Main Wall'],
+    });
+
+    const climbPhoto = formatLatestPhotoItem(mediaRec, climbRec, areaRec);
+    assert.equal(climbPhoto.id, 'med1');
+    assert.equal(climbPhoto.url, 'https://media.openbeta.io/u/abc/photo.png');
+    assert.equal(climbPhoto.title, 'The Bear');
+    assert.equal(climbPhoto.grade, '5.12d');
+    assert.equal(climbPhoto.targetUrl, '/climb/the-bear/clm1');
+    assert.equal(climbPhoto.locationSummary, 'Ontario › Main Wall');
+    assert.equal(climbPhoto.username, 'climber1');
+
+    const areaOnlyRec = makeRecord('med2', {
+        mediaUrl: 'https://i.imgur.com/abc1234.jpg',
+        created: '2026-11-03 10:00:00.000Z',
+    });
+    const areaOnlyPhoto = formatLatestPhotoItem(areaOnlyRec, null, areaRec);
+    assert.equal(areaOnlyPhoto.url, 'https://i.imgur.com/abc1234.jpg');
+    assert.equal(areaOnlyPhoto.title, 'Main Wall');
+    assert.equal(areaOnlyPhoto.grade, '');
+    assert.equal(areaOnlyPhoto.targetUrl, '/area/main-wall/are1');
+});
+
 
