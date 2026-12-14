@@ -1,5 +1,22 @@
 const { POCKET_SYNC_LOGS } = require('./constants');
 
+function sanitizeSyncLogDetails(details) {
+    if (details === undefined || details === null) return null;
+    try {
+        return JSON.parse(JSON.stringify(details, (_key, value) => {
+            if (value instanceof Error) {
+                return { name: value.name, message: value.message, stack: value.stack };
+            }
+            if (typeof value === "bigint") {
+                return String(value);
+            }
+            return value;
+        }));
+    } catch (err) {
+        return { serializationError: err?.message || String(err) };
+    }
+}
+
 /**
  * Create a new record in the sync_logs collection tracking a sync operation.
  * @param {Object} data
@@ -27,25 +44,38 @@ function createSyncLogRecord(data = {}) {
         record.set("startedAt", String(startedAt));
         record.set("completedAt", String(completedAt));
 
-        record.set("areasProcessed", parseInt(data.areasProcessed || 0, 10));
-        record.set("climbsUpdated", parseInt(data.climbsUpdated || 0, 10));
-        record.set("pitchesUpdated", parseInt(data.pitchesUpdated || 0, 10));
-        record.set("mediaUploaded", parseInt(data.mediaUploaded || 0, 10));
-        record.set("mediaRemaining", parseInt(data.mediaRemaining || 0, 10));
-        record.set("requestsMade", parseInt(data.requestsMade || 0, 10));
+        record.set("areasProcessed", parseInt(data.areasProcessed || 0, 10) || 0);
+        record.set("climbsUpdated", parseInt(data.climbsUpdated || 0, 10) || 0);
+        record.set("pitchesUpdated", parseInt(data.pitchesUpdated || 0, 10) || 0);
+        record.set("mediaUploaded", parseInt(data.mediaUploaded || 0, 10) || 0);
+        record.set("mediaRemaining", parseInt(data.mediaRemaining || 0, 10) || 0);
+        record.set("requestsMade", parseInt(data.requestsMade || 0, 10) || 0);
 
-        if (data.errorMessage) {
-            record.set("errorMessage", String(data.errorMessage).slice(0, 2000));
+        const fallbackError = status === "error" ? "Sync failed" : "";
+        const errorMessage = data.errorMessage ? String(data.errorMessage) : fallbackError;
+        if (errorMessage) {
+            record.set("errorMessage", errorMessage.slice(0, 2000));
         }
 
-        if (data.details !== undefined && data.details !== null) {
-            record.set("details", data.details);
+        const sanitizedDetails = sanitizeSyncLogDetails(data.details);
+        if (sanitizedDetails !== null) {
+            record.set("details", sanitizedDetails);
         }
 
         record.set("triggeredBy", String(data.triggeredBy || "api").slice(0, 50));
         record.set("isDeleted", false);
 
-        $app.save(record);
+        try {
+            $app.save(record);
+        } catch (saveErr) {
+            if (sanitizedDetails !== null) {
+                $app.logger().warn("[Sync Logs] Retrying sync log save without details", "error", saveErr);
+                record.set("details", { error: errorMessage || String(saveErr) });
+                $app.save(record);
+            } else {
+                throw saveErr;
+            }
+        }
 
         return {
             id: record.id,

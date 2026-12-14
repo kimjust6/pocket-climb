@@ -10,7 +10,7 @@
 
 const handleMcpPost = (e) => {
     const { createMcpServer, pocketbaseTools } = require(`${__hooks}/pbjsmcp/index.js`);
-    const { updateClimbsFromOpenBeta } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { updateClimbsFromOpenBeta, createSyncLogRecord } = require(`${__hooks}/pages/utils/pocket.js`);
 
     const climbTools = [
         {
@@ -30,11 +30,23 @@ const handleMcpPost = (e) => {
                     },
                     limit: {
                         type: "number",
-                        description: "Max number of areas to process (0 = all)",
+                        description: "Max number of areas to process (defaults to batchSize unless all is true)",
                     },
                     offset: {
                         type: "number",
                         description: "Starting offset for batching",
+                    },
+                    all: {
+                        type: "boolean",
+                        description: "If true, processes all areas instead of a single partial batch (default: false)",
+                    },
+                    onlyChanged: {
+                        type: "boolean",
+                        description: "If true (default), skips climbs whose remote updatedAt is not newer than local",
+                    },
+                    force: {
+                        type: "boolean",
+                        description: "If true, forces re-upserting all climbs even if unchanged",
                     },
                     dryRun: {
                         type: "boolean",
@@ -46,7 +58,52 @@ const handleMcpPost = (e) => {
                     },
                 },
             },
-            handler: ({ args }) => updateClimbsFromOpenBeta(args),
+            handler: ({ args }) => {
+                const startedAt = new Date().toISOString();
+                const startTime = Date.now();
+                const mode = args?.mode === "catalog" ? "catalog" : "areas";
+                try {
+                    const stats = updateClimbsFromOpenBeta(args || {});
+                    const completedAt = new Date().toISOString();
+                    const durationSeconds = typeof stats?.durationSeconds === "number"
+                        ? stats.durationSeconds
+                        : Math.round((Date.now() - startTime) / 10) / 100;
+                    const errorMessage = stats?.status === "error"
+                        ? (stats?.message || "Climbs update failed")
+                        : (stats?.failedBatches?.length > 0 ? `Failed batches: ${stats.failedBatches.length}` : "");
+                    createSyncLogRecord({
+                        status: stats?.status || "success",
+                        syncType: "climbs",
+                        mode,
+                        durationSeconds,
+                        startedAt,
+                        completedAt,
+                        areasProcessed: stats?.areasProcessed || 0,
+                        climbsUpdated: stats?.climbsUpdated || 0,
+                        pitchesUpdated: stats?.pitchesUpdated || 0,
+                        requestsMade: stats?.requestsMade || 0,
+                        errorMessage,
+                        details: stats,
+                        triggeredBy: "mcp",
+                    });
+                    return stats;
+                } catch (err) {
+                    const completedAt = new Date().toISOString();
+                    const durationSeconds = Math.round((Date.now() - startTime) / 10) / 100;
+                    createSyncLogRecord({
+                        status: "error",
+                        syncType: "climbs",
+                        mode,
+                        durationSeconds,
+                        startedAt,
+                        completedAt,
+                        errorMessage: err?.message || String(err),
+                        details: { error: err?.message || String(err) },
+                        triggeredBy: "mcp",
+                    });
+                    throw err;
+                }
+            },
         },
     ];
 

@@ -156,12 +156,14 @@ routerAdd("GET", "/api/climbs/update", handleUpdateClimbsRequest);
  * - status: "1" to return the last sync stats without triggering a new sync
  * - mode: "areas" (default) or "catalog"
  * - batchSize: number of areas per GraphQL request (default: 50)
- * - limit: max leaf areas to process (default: 0 = all)
+ * - limit: max leaf areas to process (defaults to batchSize when all is false)
  * - offset: start offset for pagination
- * - all: "true" to process all areas
+ * - all: "true" to process all areas (default: false for partial sync)
  * - timeoutSeconds: safety timeout in seconds (default: 55)
  * - syncMedia: "true" to also sync pending photos to Imgur (default: false; prefer /api/sync/media)
  * - mediaLimit: max photos to sync to Imgur in this run (default: 10, max: 50)
+ * - onlyChanged: "true" (default) to skip climbs whose remote updatedAt is not newer than local; "false" to re-upsert all
+ * - force: "true" to force re-upserting all climbs even if unchanged (overrides onlyChanged)
  * - dryRun: "true" to simulate without writing
  */
 function handleUnifiedSyncRequest(e) {
@@ -202,8 +204,16 @@ function handleUnifiedSyncRequest(e) {
     const batchSize = parseInt(getParam("batchSize") || getParam("batch_size") || 50, 10);
     const limit = parseInt(getParam("limit") || 0, 10);
     const offset = parseInt(getParam("offset") || 0, 10);
-    const all = String(getParam("all") || "true").toLowerCase() === "true" || getParam("all") === true;
+    const all = String(getParam("all") || "").toLowerCase() === "true" || getParam("all") === true;
     const dryRun = String(getParam("dryRun") || getParam("dry_run") || "").toLowerCase() === "true" || getParam("dryRun") === true;
+    const forceParam = getParam("force");
+    const force = String(forceParam || "").toLowerCase() === "true" || forceParam === true;
+    const onlyChangedParam = getParam("onlyChanged") !== undefined ? getParam("onlyChanged") : getParam("only_changed");
+    const onlyChanged = force
+        ? false
+        : (onlyChangedParam !== undefined
+            ? (String(onlyChangedParam).toLowerCase() === "true" || onlyChangedParam === true)
+            : true);
     const areaUuid = getParam("areaUuid") || getParam("area_uuid") || getParam("area");
     const timeoutSeconds = parseInt(getParam("timeoutSeconds") || getParam("timeout") || 55, 10);
 
@@ -226,6 +236,7 @@ function handleUnifiedSyncRequest(e) {
     const syncDeadlineMs = startTime + effectiveTimeout * 1000;
 
     try {
+        const climbsStartTime = Date.now();
         const climbsStats = updateClimbsFromOpenBeta({
             mode,
             batchSize: batchSize > 0 ? batchSize : 50,
@@ -233,22 +244,35 @@ function handleUnifiedSyncRequest(e) {
             offset,
             all,
             dryRun,
+            onlyChanged,
+            force,
             areaUuid,
             timeoutSeconds: climbsTimeoutSeconds,
         });
+        const measuredClimbsDurationSeconds = Math.round((Date.now() - climbsStartTime) / 10) / 100;
+        const climbsDurationSeconds = typeof climbsStats?.durationSeconds === "number"
+            ? climbsStats.durationSeconds
+            : measuredClimbsDurationSeconds;
 
         let mediaStats = null;
+        let mediaDurationSeconds = 0;
         if (shouldSyncMedia && !dryRun && climbsStats.status !== "error") {
+            const mediaStartTime = Date.now();
             try {
                 mediaStats = syncPendingMediaToImgur(mediaLimit, { deadlineMs: syncDeadlineMs });
             } catch (mediaErr) {
                 $app.logger().warn("[Sync API] Media sync error during cron", "error", mediaErr);
                 mediaStats = { error: mediaErr?.message || String(mediaErr) };
             }
+            const measuredMediaDurationSeconds = Math.round((Date.now() - mediaStartTime) / 10) / 100;
+            mediaDurationSeconds = typeof mediaStats?.durationSeconds === "number"
+                ? mediaStats.durationSeconds
+                : measuredMediaDurationSeconds;
         }
 
         const completedAt = new Date().toISOString();
-        const durationSeconds = Math.round((Date.now() - startTime) / 10) / 100;
+        const durationMs = Date.now() - startTime;
+        const durationSeconds = Math.round(durationMs / 10) / 100;
 
         let syncStatus = climbsStats.status || "success";
         if (mediaStats && mediaStats.error && syncStatus === "success") {
@@ -266,6 +290,7 @@ function handleUnifiedSyncRequest(e) {
 
         const areasProcessed = climbsStats.areasProcessed || 0;
         const climbsUpdated = climbsStats.climbsUpdated || 0;
+        const climbsSkipped = climbsStats.climbsSkipped || 0;
         const pitchesUpdated = climbsStats.pitchesUpdated || 0;
         const mediaUploaded = mediaStats?.uploaded || 0;
         const mediaRemaining = mediaStats?.remaining || 0;
@@ -283,6 +308,7 @@ function handleUnifiedSyncRequest(e) {
         const itemsSynced = areasProcessed + climbsUpdated + pitchesUpdated + mediaUploaded;
         const itemsNotSynced = (areasRemaining || 0) + mediaRemaining;
         const itemsFailed = failedAreasCount + mediaErrors.length;
+        const timedOut = Boolean(climbsStats.timedOut || mediaStats?.timedOut);
 
         const syncLog = createSyncLogRecord({
             status: syncStatus,
@@ -313,15 +339,41 @@ function handleUnifiedSyncRequest(e) {
             message: climbsStats.message,
             mode,
             dryRun,
+            onlyChanged,
             triggeredBy,
             startedAt,
             completedAt,
             timestamp: completedAt,
             durationSeconds,
+            durationMs,
             syncLogId: syncLog?.id || null,
             itemsSynced,
             itemsNotSynced,
             itemsFailed,
+            imagesSynced: mediaUploaded,
+            imagesRemaining: mediaRemaining,
+            imagesFailed: mediaErrors.length,
+            metrics: {
+                durationSeconds,
+                durationMs,
+                climbsDurationSeconds,
+                mediaDurationSeconds,
+                timeoutSeconds: effectiveTimeout,
+                timedOut,
+                areasProcessed,
+                totalAreas: climbsStats.totalAreas ?? null,
+                areasRemaining,
+                climbsUpdated,
+                climbsSkipped,
+                pitchesUpdated,
+                requestsMade,
+                failedBatchesCount,
+                imagesSynced: mediaUploaded,
+                imagesRemaining: mediaRemaining,
+                imagesFailed: mediaErrors.length,
+                mediaSyncEnabled: shouldSyncMedia,
+                mediaLimit: shouldSyncMedia ? mediaLimit : 0,
+            },
             summary: {
                 itemsSynced,
                 itemsNotSynced,
@@ -330,11 +382,20 @@ function handleUnifiedSyncRequest(e) {
                 totalAreas: climbsStats.totalAreas ?? null,
                 areasRemaining,
                 climbsUpdated,
+                climbsSkipped,
                 pitchesUpdated,
                 mediaUploaded,
                 mediaRemaining,
+                imagesSynced: mediaUploaded,
+                imagesRemaining: mediaRemaining,
+                imagesFailed: mediaErrors.length,
                 requestsMade,
                 failedBatchesCount,
+                durationSeconds,
+                durationMs,
+                climbsDurationSeconds,
+                mediaDurationSeconds,
+                timedOut,
                 hasMore: Boolean(climbsStats.hasMore),
                 nextOffset: climbsStats.nextOffset ?? null,
             },
@@ -361,7 +422,8 @@ function handleUnifiedSyncRequest(e) {
     } catch (err) {
         $app.logger().error("[Sync API] Sync failed", "error", err);
         const completedAt = new Date().toISOString();
-        const durationSeconds = Math.round((Date.now() - startTime) / 10) / 100;
+        const durationMs = Date.now() - startTime;
+        const durationSeconds = Math.round(durationMs / 10) / 100;
 
         const syncLog = createSyncLogRecord({
             status: "error",
@@ -372,7 +434,7 @@ function handleUnifiedSyncRequest(e) {
             completedAt,
             errorMessage: err?.message || String(err),
             details: { error: err?.message || String(err) },
-            triggeredBy: "api",
+            triggeredBy,
         });
 
         return e.json(500, {
@@ -380,6 +442,8 @@ function handleUnifiedSyncRequest(e) {
             status: "error",
             message: "Failed to execute data sync",
             error: err?.message || String(err),
+            durationSeconds,
+            durationMs,
             syncLogId: syncLog?.id || null,
         });
     }
@@ -438,17 +502,20 @@ function handleMediaSyncRequest(e) {
     try {
         const mediaStats = syncPendingMediaToImgur(mediaLimit, { deadlineMs }) || { uploaded: 0, remaining: 0, errors: [] };
         const completedAt = new Date().toISOString();
-        const durationSeconds = Math.round((Date.now() - startTime) / 10) / 100;
+        const durationMs = Date.now() - startTime;
+        const durationSeconds = Math.round(durationMs / 10) / 100;
 
         const mediaUploaded = mediaStats.uploaded || 0;
         const mediaRemaining = mediaStats.remaining || 0;
+        const mediaAttempted = typeof mediaStats.attempted === "number" ? mediaStats.attempted : mediaUploaded + (Array.isArray(mediaStats.errors) ? mediaStats.errors.length : 0);
         const mediaErrors = Array.isArray(mediaStats.errors) ? mediaStats.errors : [];
         const fatalError = mediaStats.error ? String(mediaStats.error?.message || mediaStats.error) : null;
+        const timedOut = Boolean(mediaStats.timedOut);
 
         let syncStatus = "success";
         if (fatalError) {
             syncStatus = "error";
-        } else if (mediaStats.timedOut || (mediaErrors.length > 0 && mediaUploaded > 0)) {
+        } else if (timedOut || (mediaErrors.length > 0 && mediaUploaded > 0)) {
             syncStatus = "partial_success";
         } else if (mediaErrors.length > 0 && mediaUploaded === 0) {
             syncStatus = "error";
@@ -456,6 +523,12 @@ function handleMediaSyncRequest(e) {
 
         const errorMessage = fatalError
             || (mediaErrors.length > 0 ? `Media upload errors: ${mediaErrors.length}` : "");
+
+        const message = fatalError
+            ? `Media sync failed: ${fatalError}`
+            : (timedOut
+                ? `Synced ${mediaUploaded} images to Imgur in ${durationSeconds}s before safety timeout (${mediaRemaining} remaining, ${mediaErrors.length} failed).`
+                : `Synced ${mediaUploaded} images to Imgur in ${durationSeconds}s (${mediaRemaining} remaining, ${mediaErrors.length} failed).`);
 
         const syncLog = createSyncLogRecord({
             status: syncStatus,
@@ -475,23 +548,64 @@ function handleMediaSyncRequest(e) {
         return e.json(httpStatus, {
             ok: syncStatus !== "error",
             status: syncStatus,
+            message,
             mode: "imgur",
             triggeredBy,
             startedAt,
             completedAt,
             timestamp: completedAt,
             durationSeconds,
+            durationMs,
             syncLogId: syncLog?.id || null,
             itemsSynced: mediaUploaded,
             itemsNotSynced: mediaRemaining,
             itemsFailed: mediaErrors.length,
+            imagesSynced: mediaUploaded,
+            imagesRemaining: mediaRemaining,
+            imagesFailed: mediaErrors.length,
+            metrics: {
+                durationSeconds,
+                durationMs,
+                timeoutSeconds: effectiveTimeout,
+                timedOut,
+                mediaLimit,
+                imagesAttempted: mediaAttempted,
+                imagesSynced: mediaUploaded,
+                imagesRemaining: mediaRemaining,
+                imagesFailed: mediaErrors.length,
+            },
+            summary: {
+                itemsSynced: mediaUploaded,
+                itemsNotSynced: mediaRemaining,
+                itemsFailed: mediaErrors.length,
+                mediaUploaded,
+                mediaRemaining,
+                imagesAttempted: mediaAttempted,
+                imagesSynced: mediaUploaded,
+                imagesRemaining: mediaRemaining,
+                imagesFailed: mediaErrors.length,
+                durationSeconds,
+                durationMs,
+                timedOut,
+            },
+            notSynced: {
+                count: mediaRemaining,
+                mediaRemaining,
+            },
+            failed: {
+                count: mediaErrors.length,
+                mediaCount: mediaErrors.length,
+                mediaErrors,
+                mediaError: fatalError,
+            },
             errorMessage: errorMessage || null,
             media: mediaStats,
         });
     } catch (err) {
         $app.logger().error("[Media Sync API] Sync failed", "error", err);
         const completedAt = new Date().toISOString();
-        const durationSeconds = Math.round((Date.now() - startTime) / 10) / 100;
+        const durationMs = Date.now() - startTime;
+        const durationSeconds = Math.round(durationMs / 10) / 100;
 
         const syncLog = createSyncLogRecord({
             status: "error",
@@ -510,6 +624,8 @@ function handleMediaSyncRequest(e) {
             status: "error",
             message: "Failed to sync pending media to Imgur",
             error: err?.message || String(err),
+            durationSeconds,
+            durationMs,
             syncLogId: syncLog?.id || null,
         });
     }

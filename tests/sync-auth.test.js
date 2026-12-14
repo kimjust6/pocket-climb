@@ -119,11 +119,17 @@ test('/api/sync response includes itemsSynced and summary metadata', () => {
             requestsMade: 2,
             hasMore: true,
             nextOffset: 4,
+            timedOut: false,
+            durationSeconds: 1.5,
             failedBatches: [{ offset: 2, count: 2, error: 'timeout' }],
         }),
         syncPendingMediaToImgur: () => ({
             uploaded: 3,
             remaining: 7,
+            attempted: 4,
+            timedOut: false,
+            durationMs: 250,
+            durationSeconds: 0.25,
             errors: ['media_1: 429 rate limited'],
         }),
         createSyncLogRecord: () => ({ id: 'sync_123' }),
@@ -144,8 +150,34 @@ test('/api/sync response includes itemsSynced and summary metadata', () => {
     assert.equal(res.jsonPayload.itemsSynced, 34);
     assert.equal(res.jsonPayload.itemsNotSynced, 13);
     assert.equal(res.jsonPayload.itemsFailed, 3);
+    assert.equal(res.jsonPayload.imagesSynced, 3);
+    assert.equal(res.jsonPayload.imagesRemaining, 7);
+    assert.equal(res.jsonPayload.imagesFailed, 1);
+    assert.equal(typeof res.jsonPayload.durationSeconds, 'number');
+    assert.equal(typeof res.jsonPayload.durationMs, 'number');
     assert.equal(res.jsonPayload.triggeredBy, 'cron');
     assert.equal(res.jsonPayload.syncLogId, 'sync_123');
+    assert.deepEqual(JSON.parse(JSON.stringify(res.jsonPayload.metrics)), {
+        durationSeconds: res.jsonPayload.durationSeconds,
+        durationMs: res.jsonPayload.durationMs,
+        climbsDurationSeconds: 1.5,
+        mediaDurationSeconds: 0.25,
+        timeoutSeconds: 55,
+        timedOut: false,
+        areasProcessed: 4,
+        totalAreas: 10,
+        areasRemaining: 6,
+        climbsUpdated: 12,
+        climbsSkipped: 0,
+        pitchesUpdated: 15,
+        requestsMade: 2,
+        failedBatchesCount: 1,
+        imagesSynced: 3,
+        imagesRemaining: 7,
+        imagesFailed: 1,
+        mediaSyncEnabled: true,
+        mediaLimit: 10,
+    });
     assert.deepEqual(JSON.parse(JSON.stringify(res.jsonPayload.summary)), {
         itemsSynced: 34,
         itemsNotSynced: 13,
@@ -154,11 +186,20 @@ test('/api/sync response includes itemsSynced and summary metadata', () => {
         totalAreas: 10,
         areasRemaining: 6,
         climbsUpdated: 12,
+        climbsSkipped: 0,
         pitchesUpdated: 15,
         mediaUploaded: 3,
         mediaRemaining: 7,
+        imagesSynced: 3,
+        imagesRemaining: 7,
+        imagesFailed: 1,
         requestsMade: 2,
         failedBatchesCount: 1,
+        durationSeconds: res.jsonPayload.durationSeconds,
+        durationMs: res.jsonPayload.durationMs,
+        climbsDurationSeconds: 1.5,
+        mediaDurationSeconds: 0.25,
+        timedOut: false,
         hasMore: true,
         nextOffset: 4,
     });
@@ -373,7 +414,7 @@ test('/api/sync skips media sync by default and /api/sync/media runs media-only 
         },
         syncPendingMediaToImgur: (limit) => {
             mediaSyncCalls++;
-            return { uploaded: limit, remaining: 4, errors: [] };
+            return { uploaded: limit, remaining: 4, attempted: limit, timedOut: false, durationMs: 120, durationSeconds: 0.12, errors: [] };
         },
         createSyncLogRecord: () => ({ id: 'sync_media_1' }),
     });
@@ -400,9 +441,240 @@ test('/api/sync skips media sync by default and /api/sync/media runs media-only 
     assert.equal(mediaRes.jsonPayload.itemsSynced, 12);
     assert.equal(mediaRes.jsonPayload.itemsNotSynced, 4);
     assert.equal(mediaRes.jsonPayload.itemsFailed, 0);
+    assert.equal(mediaRes.jsonPayload.imagesSynced, 12);
+    assert.equal(mediaRes.jsonPayload.imagesRemaining, 4);
+    assert.equal(mediaRes.jsonPayload.imagesFailed, 0);
+    assert.equal(typeof mediaRes.jsonPayload.durationSeconds, 'number');
+    assert.equal(typeof mediaRes.jsonPayload.durationMs, 'number');
+    assert.ok(String(mediaRes.jsonPayload.message).includes('Synced 12 images to Imgur'));
+    assert.deepEqual(JSON.parse(JSON.stringify(mediaRes.jsonPayload.metrics)), {
+        durationSeconds: mediaRes.jsonPayload.durationSeconds,
+        durationMs: mediaRes.jsonPayload.durationMs,
+        timeoutSeconds: 55,
+        timedOut: false,
+        mediaLimit: 12,
+        imagesAttempted: 12,
+        imagesSynced: 12,
+        imagesRemaining: 4,
+        imagesFailed: 0,
+    });
+    assert.deepEqual(JSON.parse(JSON.stringify(mediaRes.jsonPayload.summary)), {
+        itemsSynced: 12,
+        itemsNotSynced: 4,
+        itemsFailed: 0,
+        mediaUploaded: 12,
+        mediaRemaining: 4,
+        imagesAttempted: 12,
+        imagesSynced: 12,
+        imagesRemaining: 4,
+        imagesFailed: 0,
+        durationSeconds: mediaRes.jsonPayload.durationSeconds,
+        durationMs: mediaRes.jsonPayload.durationMs,
+        timedOut: false,
+    });
+    assert.deepEqual(JSON.parse(JSON.stringify(mediaRes.jsonPayload.notSynced)), {
+        count: 4,
+        mediaRemaining: 4,
+    });
+    assert.deepEqual(JSON.parse(JSON.stringify(mediaRes.jsonPayload.failed)), {
+        count: 0,
+        mediaCount: 0,
+        mediaErrors: [],
+        mediaError: null,
+    });
     assert.equal(mediaRes.jsonPayload.triggeredBy, 'cron');
     assert.equal(mediaRes.jsonPayload.syncLogId, 'sync_media_1');
 });
+
+test('hasRemoteClimbChanged and upsertOpenBetaClimbRecord skip unchanged climbs when onlyChanged is true', () => {
+    const { hasRemoteClimbChanged, upsertOpenBetaClimbRecord } = require('../pb_hooks/pages/utils/pocket.js');
+
+    assert.equal(hasRemoteClimbChanged(null, { uuid: 'c1' }), true);
+    assert.equal(
+        hasRemoteClimbChanged(
+            { isDeleted: true, authorMetadata: { updatedAt: '2026-01-02T00:00:00.000Z' } },
+            { uuid: 'c1', authorMetadata: { updatedAt: '2026-01-01T00:00:00.000Z' } }
+        ),
+        true
+    );
+    assert.equal(
+        hasRemoteClimbChanged(
+            { isDeleted: false, authorMetadata: JSON.stringify({ updatedAt: '2026-01-02T00:00:00.000Z' }) },
+            { uuid: 'c1', authorMetadata: { updatedAt: '2026-01-02T00:00:00.000Z' } }
+        ),
+        false
+    );
+    assert.equal(
+        hasRemoteClimbChanged(
+            { isDeleted: false, authorMetadata: { updatedAt: '2026-01-02T00:00:00.000Z' } },
+            { uuid: 'c1', authorMetadata: { updatedAt: '2026-01-03T00:00:00.000Z' } }
+        ),
+        true
+    );
+    assert.equal(
+        hasRemoteClimbChanged(
+            { isDeleted: false, authorMetadata: null },
+            { uuid: 'c1', authorMetadata: { updatedAt: '2026-01-03T00:00:00.000Z' } }
+        ),
+        true
+    );
+
+    const existingRecord = {
+        id: 'rec_1',
+        data: {
+            isDeleted: false,
+            authorMetadata: JSON.stringify({ updatedAt: '2026-01-02T00:00:00.000Z' }),
+        },
+        getString(key) {
+            return typeof this.data[key] === 'string' ? this.data[key] : '';
+        },
+        get(key) {
+            return this.data[key];
+        },
+        set(key, val) {
+            this.data[key] = val;
+        },
+    };
+
+    let saveCalls = 0;
+    const mockApp = {
+        findCollectionByNameOrId: () => ({ id: 'climbs_col' }),
+        findFirstRecordByFilter: () => existingRecord,
+        save: () => { saveCalls++; },
+    };
+
+    const unchangedOpts = { onlyChanged: true };
+    const skippedRes = upsertOpenBetaClimbRecord(
+        { uuid: 'c1', name: 'Test Climb', authorMetadata: { updatedAt: '2026-01-02T00:00:00.000Z' } },
+        'area_1',
+        'area_rec_1',
+        null,
+        mockApp,
+        unchangedOpts
+    );
+    assert.equal(skippedRes, existingRecord);
+    assert.equal(unchangedOpts.lastAction, 'skipped');
+    assert.equal(saveCalls, 0);
+
+    const changedOpts = { onlyChanged: true };
+    upsertOpenBetaClimbRecord(
+        { uuid: 'c1', name: 'Test Climb', authorMetadata: { updatedAt: '2026-01-05T00:00:00.000Z' } },
+        'area_1',
+        'area_rec_1',
+        null,
+        mockApp,
+        changedOpts
+    );
+    assert.equal(changedOpts.lastAction, 'updated');
+    assert.equal(saveCalls, 1);
+});
+
+test('/api/sync/climbs defaults onlyChanged to true, supports force=true, and reports climbsSkipped', () => {
+    const capturedCalls = [];
+    const { routes } = loadMainHooks('top-secret-123', {
+        updateClimbsFromOpenBeta: (opts) => {
+            capturedCalls.push(opts);
+            return {
+                status: 'success',
+                areasProcessed: 1,
+                climbsUpdated: 2,
+                climbsSkipped: 8,
+                pitchesUpdated: 3,
+                requestsMade: 1,
+                onlyChanged: opts.onlyChanged,
+            };
+        },
+        createSyncLogRecord: () => ({ id: 'sync_climbs_1' }),
+    });
+
+    const route = routes.find((r) => r.method === 'POST' && r.routePath === '/api/sync/climbs');
+    assert.ok(route);
+
+    const defaultRes = route.handler(
+        makeEvent({ headers: { Authorization: 'Bearer top-secret-123' } })
+    );
+    assert.equal(defaultRes.statusCode, 200);
+    assert.equal(capturedCalls[0].all, false);
+    assert.equal(capturedCalls[0].onlyChanged, true);
+    assert.equal(capturedCalls[0].force, false);
+    assert.equal(defaultRes.jsonPayload.onlyChanged, true);
+    assert.equal(defaultRes.jsonPayload.metrics.climbsSkipped, 8);
+    assert.equal(defaultRes.jsonPayload.summary.climbsSkipped, 8);
+
+    const forceRes = route.handler(
+        makeEvent({
+            headers: { Authorization: 'Bearer top-secret-123' },
+            query: { force: 'true', all: 'true' },
+        })
+    );
+    assert.equal(forceRes.statusCode, 200);
+    assert.equal(capturedCalls[1].all, true);
+    assert.equal(capturedCalls[1].onlyChanged, false);
+    assert.equal(capturedCalls[1].force, true);
+});
+
+test('failed syncs log into sync_logs and createSyncLogRecord handles non-serializable details', () => {
+    const loggedRecords = [];
+    const { routes } = loadMainHooks('top-secret-123', {
+        updateClimbsFromOpenBeta: () => {
+            throw new Error('OpenBeta upstream timeout');
+        },
+        createSyncLogRecord: (entry) => {
+            loggedRecords.push(entry);
+            return { id: 'sync_err_1' };
+        },
+    });
+
+    const route = routes.find((r) => r.method === 'POST' && r.routePath === '/api/sync/climbs');
+    const res = route.handler(
+        makeEvent({ headers: { Authorization: 'Bearer top-secret-123', 'User-Agent': 'cron-runner/1.0' } })
+    );
+    assert.equal(res.statusCode, 500);
+    assert.equal(res.jsonPayload.syncLogId, 'sync_err_1');
+    assert.equal(loggedRecords.length, 1);
+    assert.equal(loggedRecords[0].status, 'error');
+    assert.equal(loggedRecords[0].errorMessage, 'OpenBeta upstream timeout');
+    assert.equal(loggedRecords[0].triggeredBy, 'cron');
+
+    const { createSyncLogRecord } = require('../pb_hooks/pages/utils/sync-logs.js');
+    const prevApp = globalThis.$app;
+    const prevRecord = globalThis.Record;
+    let savedRecord = null;
+
+    globalThis.Record = function MockRecord() {
+        this.id = 'log_err_1';
+        this.fields = {};
+        this.set = (k, v) => { this.fields[k] = v; };
+        this.getString = (k) => (this.fields[k] === undefined ? '' : String(this.fields[k]));
+        this.getFloat = (k) => Number(this.fields[k] || 0);
+        this.getInt = (k) => parseInt(this.fields[k] || 0, 10);
+        this.get = (k) => this.fields[k];
+    };
+    globalThis.$app = {
+        findCollectionByNameOrId: () => ({ id: 'sync_logs_col' }),
+        save: (rec) => { savedRecord = rec; },
+        logger: () => ({ error: () => {}, warn: () => {} }),
+    };
+
+    try {
+        const circular = { err: new Error('boom') };
+        circular.self = circular;
+        const created = createSyncLogRecord({
+            status: 'error',
+            syncType: 'unified',
+            details: circular,
+        });
+        assert.ok(created);
+        assert.equal(created.status, 'error');
+        assert.equal(created.errorMessage, 'Sync failed');
+        assert.ok(savedRecord.fields.details.serializationError);
+    } finally {
+        globalThis.$app = prevApp;
+        globalThis.Record = prevRecord;
+    }
+});
+
+
 
 
 

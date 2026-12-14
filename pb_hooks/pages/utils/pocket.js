@@ -61,6 +61,7 @@ module.exports = {
     getOrSyncClimbDetail,
     upsertOpenBetaAreaRecord,
     upsertOpenBetaClimbRecord,
+    hasRemoteClimbChanged,
     upsertOpenBetaPitchRecord,
     upsertOpenBetaMediaRecord,
     updateClimbsFromOpenBeta,
@@ -820,6 +821,10 @@ function upsertOpenBetaAreaRecord(areaObj, overrideParentUuid, parentRecordId, c
         record.set("isDeleted", false);
 
         app.save(record);
+
+        if (options && typeof options === "object") {
+            options.lastAction = isNewRecord ? "created" : "updated";
+        }
         return record;
     } catch (err) {
         $app.logger().error("Failed to upsert OpenBeta area record", "uuid", areaObj?.uuid, "error", err);
@@ -834,7 +839,7 @@ function upsertOpenBetaAreaRecord(areaObj, overrideParentUuid, parentRecordId, c
  * @param {string} areaRecordId
  * @returns {Record|null}
  */
-function upsertOpenBetaClimbRecord(climbObj, areaUuid, areaRecordId, parentAreaObj = null, customApp = null) {
+function upsertOpenBetaClimbRecord(climbObj, areaUuid, areaRecordId, parentAreaObj = null, customApp = null, options = null) {
     if (!climbObj || !climbObj.uuid) return null;
     const app = customApp || $app;
     try {
@@ -850,6 +855,14 @@ function upsertOpenBetaClimbRecord(climbObj, areaUuid, areaRecordId, parentAreaO
             );
         } catch (_) {
             record = null;
+        }
+
+        const isNewRecord = !record;
+        if (record && options?.onlyChanged && !hasRemoteClimbChanged(record, climbObj)) {
+            if (typeof options === "object") {
+                options.lastAction = "skipped";
+            }
+            return record;
         }
 
         if (!record) {
@@ -964,6 +977,10 @@ function upsertOpenBetaClimbRecord(climbObj, areaUuid, areaRecordId, parentAreaO
 
         app.save(record);
 
+        if (options && typeof options === "object") {
+            options.lastAction = isNewRecord ? "created" : "updated";
+        }
+
         // Upsert child pitches if provided
         if (pitchesArr.length > 0) {
             for (let pIdx = 0; pIdx < pitchesArr.length; pIdx++) {
@@ -1044,6 +1061,10 @@ function upsertOpenBetaPitchRecord(pitchObj, climbUuid, climbRecordId, defaultPi
         record.set("isDeleted", false);
 
         app.save(record);
+
+        if (options && typeof options === "object") {
+            options.lastAction = isNewRecord ? "created" : "updated";
+        }
         return record;
     } catch (_) {
         return null;
@@ -1164,6 +1185,10 @@ function upsertOpenBetaTickRecord(tickObj, climbUuid, climbRecordId, climbName =
         record.set("isDeleted", false);
 
         app.save(record);
+
+        if (options && typeof options === "object") {
+            options.lastAction = isNewRecord ? "created" : "updated";
+        }
         return record;
     } catch (_) {
         return null;
@@ -1212,6 +1237,13 @@ function getOrSyncAreaDetail(idOrUuid) {
     );
 
     if (needsSync && typeof $http !== "undefined") {
+        const startedAt = new Date().toISOString();
+        const syncStartTime = Date.now();
+        let syncStatus = "success";
+        let areasSyncedCount = 0;
+        let climbsSyncedCount = 0;
+        let pitchesSyncedCount = 0;
+        let syncError = "";
         try {
             const gqlQuery = `query GetArea($uuid: ID!) {
                 area(uuid: $uuid) {
@@ -1339,8 +1371,12 @@ function getOrSyncAreaDetail(idOrUuid) {
                         const cl = remoteClimbs[i];
                         if (cl && cl.uuid) {
                             upsertOpenBetaClimbRecord(cl, remoteArea.uuid, parentId, remoteArea);
+                            pitchesSyncedCount += Array.isArray(cl.pitches) ? cl.pitches.length : 0;
                         }
                     }
+
+                    areasSyncedCount = 1 + remoteChildren.length;
+                    climbsSyncedCount = remoteClimbs.length;
 
                     childAreas = $app.findRecordsByFilter(
                         POCKET_AREAS,
@@ -1360,10 +1396,31 @@ function getOrSyncAreaDetail(idOrUuid) {
                         { uuid, id: parentId }
                     ) || [];
                 }
+            } else {
+                syncStatus = "error";
+                syncError = `OpenBeta area sync returned HTTP ${res?.statusCode || "unknown"}`;
             }
         } catch (err) {
+            syncStatus = "error";
+            syncError = err?.message || String(err);
             $app.logger().error("On-demand OpenBeta area sync failed", "uuid", uuid, "error", err);
         }
+
+        createSyncLogRecord({
+            status: syncStatus,
+            syncType: "area_detail",
+            mode: "on_demand",
+            durationSeconds: Math.round((Date.now() - syncStartTime) / 10) / 100,
+            startedAt,
+            completedAt: new Date().toISOString(),
+            areasProcessed: areasSyncedCount,
+            climbsUpdated: climbsSyncedCount,
+            pitchesUpdated: pitchesSyncedCount,
+            requestsMade: 1,
+            errorMessage: syncError,
+            details: { uuid, areaName: areaRecord?.getString?.("name") || "" },
+            triggeredBy: "on_demand",
+        });
     }
 
     if (childAreas.length === 0 && isUuidFormat) {
@@ -1445,6 +1502,12 @@ function getOrSyncClimbDetail(idOrUuid) {
     const isUuidFormat = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idOrUuid);
 
     if (!climbRecord && isUuidFormat && typeof $http !== "undefined") {
+        const startedAt = new Date().toISOString();
+        const syncStartTime = Date.now();
+        let syncStatus = "success";
+        let climbsSyncedCount = 0;
+        let pitchesSyncedCount = 0;
+        let syncError = "";
         try {
             const gqlQuery = `query GetClimb($uuid: ID!) {
                 climb(uuid: $uuid) {
@@ -1500,11 +1563,36 @@ function getOrSyncClimbDetail(idOrUuid) {
                         parentAreaRec?.id || "",
                         null
                     );
+                    if (climbRecord) {
+                        climbsSyncedCount = 1;
+                        pitchesSyncedCount = Array.isArray(remoteClimb.pitches) ? remoteClimb.pitches.length : 0;
+                    }
                 }
+            } else {
+                syncStatus = "error";
+                syncError = `OpenBeta climb sync returned HTTP ${res?.statusCode || "unknown"}`;
             }
         } catch (err) {
+            syncStatus = "error";
+            syncError = err?.message || String(err);
             $app.logger().error("On-demand OpenBeta climb sync failed", "uuid", idOrUuid, "error", err);
         }
+
+        createSyncLogRecord({
+            status: syncStatus,
+            syncType: "climb_detail",
+            mode: "on_demand",
+            durationSeconds: Math.round((Date.now() - syncStartTime) / 10) / 100,
+            startedAt,
+            completedAt: new Date().toISOString(),
+            areasProcessed: 0,
+            climbsUpdated: climbsSyncedCount,
+            pitchesUpdated: pitchesSyncedCount,
+            requestsMade: 1,
+            errorMessage: syncError,
+            details: { uuid: idOrUuid, climbName: climbRecord?.getString?.("name") || "" },
+            triggeredBy: "on_demand",
+        });
     }
 
     if (!climbRecord) {
@@ -1718,6 +1806,57 @@ function parseSyncTimestampMs(value) {
 }
 
 /**
+ * Parse a JSON field from either a PocketBase Record or a plain object.
+ */
+function parseSyncJsonField(record, key) {
+    if (!record) return null;
+    let raw = null;
+    if (typeof record.getString === "function") {
+        raw = record.getString(key);
+    }
+    if ((raw === null || raw === undefined || raw === "") && typeof record.get === "function") {
+        raw = record.get(key);
+    }
+    if ((raw === null || raw === undefined || raw === "") && typeof record === "object") {
+        raw = record[key];
+    }
+    if (!raw) return null;
+    if (typeof raw === "string") {
+        try {
+            return JSON.parse(raw);
+        } catch (_) {
+            return null;
+        }
+    }
+    return typeof raw === "object" ? raw : null;
+}
+
+/**
+ * Determine whether an OpenBeta climb payload is newer than the existing local record.
+ * Returns true if the record is missing, soft-deleted, lacks comparable timestamps,
+ * or has a newer remote authorMetadata.updatedAt/createdAt timestamp.
+ */
+function hasRemoteClimbChanged(existingRecord, climbObj) {
+    if (!existingRecord) return true;
+    if (Boolean(readSyncRecordField(existingRecord, "isDeleted", false))) return true;
+
+    const remoteUpdatedAt = climbObj?.authorMetadata?.updatedAt || climbObj?.authorMetadata?.createdAt || "";
+    const localMeta = parseSyncJsonField(existingRecord, "authorMetadata");
+    const localUpdatedAt = localMeta?.updatedAt || localMeta?.createdAt || "";
+
+    if (!remoteUpdatedAt || !localUpdatedAt) {
+        return true;
+    }
+
+    const remoteMs = parseSyncTimestampMs(remoteUpdatedAt);
+    const localMs = parseSyncTimestampMs(localUpdatedAt);
+    if (remoteMs > 0 && localMs > 0) {
+        return remoteMs > localMs;
+    }
+    return String(remoteUpdatedAt).trim() !== String(localUpdatedAt).trim();
+}
+
+/**
  * Aggregate existing climb counts and latest update timestamps per areaUuid.
  * Used to prioritize oldest unsynced leaf areas before refreshing older synced ones.
  * @returns {Record<string, { count: number, lastUpdated: string }>}
@@ -1803,17 +1942,38 @@ function sortLeafAreasForSync(leafAreas, climbStatsByAreaUuid = {}) {
     return decorated.map((item) => item.record);
 }
 
+function upsertClimbsForArea(areaObj, areaRecordId, txApp, onlyChanged) {
+    let updated = 0;
+    let skipped = 0;
+    let pitches = 0;
+    for (const climb of areaObj.climbs || []) {
+        const upsertOpts = { onlyChanged };
+        const saved = upsertOpenBetaClimbRecord(climb, areaObj.uuid, areaRecordId, areaObj, txApp, upsertOpts);
+        if (upsertOpts.lastAction === "skipped") {
+            skipped++;
+        } else if (saved) {
+            updated++;
+            pitches += climb.pitches?.length || 0;
+        }
+    }
+    return { updated, skipped, pitches };
+}
+
 function updateClimbsFromOpenBeta(options = {}) {
     const startTime = Date.now();
     const mode = (options.mode === "catalog") ? "catalog" : "areas";
     const dryRun = Boolean(options.dryRun);
+    const onlyChanged = options.force
+        ? false
+        : (options.onlyChanged !== undefined ? Boolean(options.onlyChanged) : true);
     const timeoutSec = (typeof options.timeoutSeconds === "number") ? options.timeoutSeconds : 50;
     const maxDurationMs = timeoutSec > 0 ? timeoutSec * 1000 : 0;
-    const runAll = Boolean(options.all) || (!options.limit && !options.offset);
+    const runAll = Boolean(options.all);
 
     let totalTargetCount = 0;
     let areasProcessed = 0;
     let climbsUpdated = 0;
+    let climbsSkipped = 0;
     let pitchesUpdated = 0;
     let requestsMade = 0;
     let failedBatches = [];
@@ -1893,19 +2053,18 @@ function updateClimbsFromOpenBeta(options = {}) {
                     }
                 }
 
-                const batchClimbsCount = batchAreas.reduce((sum, a) => sum + (a.climbs?.length || 0), 0);
-                const batchPitchesCount = batchAreas.reduce(
-                    (sum, a) => sum + (a.climbs || []).reduce((pSum, c) => pSum + (c.pitches?.length || 0), 0),
-                    0
-                );
+                let batchClimbsUpdated = 0;
+                let batchClimbsSkipped = 0;
+                let batchPitchesCount = 0;
 
                 if (!dryRun) {
                     $app.runInTransaction((txApp) => {
                         for (const areaData of batchAreas) {
                             const areaRecordId = areaIdMap[areaData.uuid] || "";
-                            for (const climb of areaData.climbs || []) {
-                                upsertOpenBetaClimbRecord(climb, areaData.uuid, areaRecordId, areaData, txApp);
-                            }
+                            const counts = upsertClimbsForArea(areaData, areaRecordId, txApp, onlyChanged);
+                            batchClimbsUpdated += counts.updated;
+                            batchClimbsSkipped += counts.skipped;
+                            batchPitchesCount += counts.pitches;
                             if (areaRecordId) {
                                 try {
                                     const areaRec = txApp.findRecordById(POCKET_AREAS, areaRecordId);
@@ -1919,15 +2078,22 @@ function updateClimbsFromOpenBeta(options = {}) {
                             }
                         }
                     });
+                } else {
+                    batchClimbsUpdated = batchAreas.reduce((sum, a) => sum + (a.climbs?.length || 0), 0);
+                    batchPitchesCount = batchAreas.reduce(
+                        (sum, a) => sum + (a.climbs || []).reduce((pSum, c) => pSum + (c.pitches?.length || 0), 0),
+                        0
+                    );
                 }
 
                 areasProcessed += chunkUuids.length;
-                climbsUpdated += batchClimbsCount;
+                climbsUpdated += batchClimbsUpdated;
+                climbsSkipped += batchClimbsSkipped;
                 pitchesUpdated += batchPitchesCount;
                 currentOffset += chunkUuids.length;
 
                 $app.logger().info(
-                    `[OpenBeta Climbs Sync] Batch complete: offset ${currentOffset}/${totalTargetCount}, ${batchClimbsCount} climbs processed (Requests: ${requestsMade})`
+                    `[OpenBeta Climbs Sync] Batch complete: offset ${currentOffset}/${totalTargetCount}, ${batchClimbsUpdated} climbs updated, ${batchClimbsSkipped} skipped (Requests: ${requestsMade})`
                 );
             } catch (batchErr) {
                 $app.logger().error("[OpenBeta Climbs Sync] Batch failed", "offset", currentOffset, "error", batchErr);
@@ -1939,22 +2105,32 @@ function updateClimbsFromOpenBeta(options = {}) {
 
         const durationSeconds = Math.round((Date.now() - startTime) / 100) / 10;
         const hasMore = currentOffset < totalTargetCount;
+        const failedAreasCount = failedBatches.reduce((sum, batch) => sum + (Number(batch?.count) || 0), 0);
+        const allBatchesFailed = failedBatches.length > 0 && failedAreasCount >= areasProcessed && climbsUpdated === 0 && climbsSkipped === 0;
+        const areasStatus = allBatchesFailed
+            ? "error"
+            : (timedOut || failedBatches.length > 0 ? "partial_success" : "success");
         const resultStats = {
-            status: timedOut ? "partial_success" : (failedBatches.length > 0 && areasProcessed === 0 ? "error" : "success"),
-            message: timedOut
-                ? `Processed ${areasProcessed} areas (${climbsUpdated} climbs updated across ${requestsMade} requests) before safety timeout. Call again with offset=${currentOffset} to continue.`
-                : `Successfully updated climbs from OpenBeta with ${requestsMade} requests (${climbsUpdated} climbs updated across ${areasProcessed} areas).`,
+            status: areasStatus,
+            message: allBatchesFailed
+                ? `Failed to update climbs from OpenBeta across ${failedBatches.length} batch(es).`
+                : (timedOut
+                    ? `Processed ${areasProcessed} areas (${climbsUpdated} climbs updated, ${climbsSkipped} unchanged skipped across ${requestsMade} requests) before safety timeout. Call again with offset=${currentOffset} to continue.`
+                    : `Successfully updated climbs from OpenBeta with ${requestsMade} requests (${climbsUpdated} climbs updated, ${climbsSkipped} unchanged skipped across ${areasProcessed} areas).`),
             mode: "areas",
             dryRun,
+            onlyChanged,
             totalAreas: totalTargetCount,
             areasProcessed,
             climbsUpdated,
+            climbsSkipped,
             pitchesUpdated,
             requestsMade,
             offset: parseInt(options.offset, 10) || 0,
             nextOffset: hasMore ? currentOffset : null,
             hasMore,
             failedBatches,
+            timedOut,
             durationSeconds,
             timestamp: new Date().toISOString(),
         };
@@ -2011,32 +2187,38 @@ query GetCatalogLeafAreas($limit: Int!, $offset: Int!) {
                     break;
                 }
 
-                const batchClimbsCount = returnedAreas.reduce((sum, a) => sum + (a.climbs?.length || 0), 0);
-                const batchPitchesCount = returnedAreas.reduce(
-                    (sum, a) => sum + (a.climbs || []).reduce((pSum, c) => pSum + (c.pitches?.length || 0), 0),
-                    0
-                );
+                let batchClimbsUpdated = 0;
+                let batchClimbsSkipped = 0;
+                let batchPitchesCount = 0;
 
                 if (!dryRun) {
                     $app.runInTransaction((txApp) => {
                         for (const areaObj of returnedAreas) {
                             const areaRecord = upsertOpenBetaAreaRecord(areaObj, null, null, txApp);
                             const areaRecordId = areaRecord?.id || "";
-                            for (const climb of areaObj.climbs || []) {
-                                upsertOpenBetaClimbRecord(climb, areaObj.uuid, areaRecordId, areaObj, txApp);
-                            }
+                            const counts = upsertClimbsForArea(areaObj, areaRecordId, txApp, onlyChanged);
+                            batchClimbsUpdated += counts.updated;
+                            batchClimbsSkipped += counts.skipped;
+                            batchPitchesCount += counts.pitches;
                         }
                     });
+                } else {
+                    batchClimbsUpdated = returnedAreas.reduce((sum, a) => sum + (a.climbs?.length || 0), 0);
+                    batchPitchesCount = returnedAreas.reduce(
+                        (sum, a) => sum + (a.climbs || []).reduce((pSum, c) => pSum + (c.pitches?.length || 0), 0),
+                        0
+                    );
                 }
 
                 areasProcessed += returnedAreas.length;
-                climbsUpdated += batchClimbsCount;
+                climbsUpdated += batchClimbsUpdated;
+                climbsSkipped += batchClimbsSkipped;
                 pitchesUpdated += batchPitchesCount;
                 currentOffset += returnedAreas.length;
                 remainingToProcess -= returnedAreas.length;
 
                 $app.logger().info(
-                    `[OpenBeta Catalog Climbs Sync] Batch complete: offset ${currentOffset}, ${batchClimbsCount} climbs processed (Requests: ${requestsMade})`
+                    `[OpenBeta Catalog Climbs Sync] Batch complete: offset ${currentOffset}, ${batchClimbsUpdated} climbs updated, ${batchClimbsSkipped} skipped (Requests: ${requestsMade})`
                 );
 
                 if (returnedAreas.length < currentBatchLimit) {
@@ -2050,21 +2232,30 @@ query GetCatalogLeafAreas($limit: Int!, $offset: Int!) {
         }
 
         const durationSeconds = Math.round((Date.now() - startTime) / 100) / 10;
+        const allBatchesFailed = failedBatches.length > 0 && areasProcessed === 0;
+        const catalogStatus = allBatchesFailed
+            ? "error"
+            : (timedOut || failedBatches.length > 0 ? "partial_success" : "success");
         const resultStats = {
-            status: timedOut ? "partial_success" : (failedBatches.length > 0 && areasProcessed === 0 ? "error" : "success"),
-            message: timedOut
-                ? `Processed ${areasProcessed} areas (${climbsUpdated} climbs updated across ${requestsMade} requests) before safety timeout. Call again with offset=${currentOffset} to continue.`
-                : `Successfully updated climbs from OpenBeta catalog with ${requestsMade} requests (${climbsUpdated} climbs updated across ${areasProcessed} areas).`,
+            status: catalogStatus,
+            message: allBatchesFailed
+                ? `Failed to update climbs from OpenBeta catalog across ${failedBatches.length} batch(es).`
+                : (timedOut
+                    ? `Processed ${areasProcessed} areas (${climbsUpdated} climbs updated, ${climbsSkipped} unchanged skipped across ${requestsMade} requests) before safety timeout. Call again with offset=${currentOffset} to continue.`
+                    : `Successfully updated climbs from OpenBeta catalog with ${requestsMade} requests (${climbsUpdated} climbs updated, ${climbsSkipped} unchanged skipped across ${areasProcessed} areas).`),
             mode: "catalog",
             dryRun,
+            onlyChanged,
             areasProcessed,
             climbsUpdated,
+            climbsSkipped,
             pitchesUpdated,
             requestsMade,
             offset: parseInt(options.offset, 10) || 0,
             nextOffset: hasMore ? currentOffset : null,
             hasMore,
             failedBatches,
+            timedOut,
             durationSeconds,
             timestamp: new Date().toISOString(),
         };
@@ -2080,10 +2271,11 @@ query GetCatalogLeafAreas($limit: Int!, $offset: Int!) {
  * @returns {{ uploaded: number, remaining: number, errors: string[] }}
  */
 function syncPendingMediaToImgur(limit = 10, options = {}) {
+    const startTime = Date.now();
     const { getImgurClientId, uploadImageUrlToImgur } = require(`${__hooks}/pages/utils/common.js`);
     const clientId = getImgurClientId();
     if (!clientId) {
-        return { uploaded: 0, remaining: 0, error: "Imgur Client-ID not configured" };
+        return { uploaded: 0, remaining: 0, attempted: 0, timedOut: false, durationMs: 0, durationSeconds: 0, errors: [], error: "Imgur Client-ID not configured" };
     }
 
     const deadlineMs = typeof options?.deadlineMs === "number" && options.deadlineMs > 0 ? options.deadlineMs : 0;
@@ -2099,6 +2291,7 @@ function syncPendingMediaToImgur(limit = 10, options = {}) {
     ) || [];
 
     let uploaded = 0;
+    let attempted = 0;
     let timedOut = false;
     const errors = [];
 
@@ -2114,6 +2307,7 @@ function syncPendingMediaToImgur(limit = 10, options = {}) {
             try { $app.save(rec); } catch (_) { }
             continue;
         }
+        attempted++;
 
         let fullUrl = origUrl;
         if (!fullUrl.startsWith("http")) {
@@ -2160,10 +2354,16 @@ function syncPendingMediaToImgur(limit = 10, options = {}) {
         remaining = remainingCountModel[0]?.total || 0;
     } catch (_) { }
 
+    const durationMs = Date.now() - startTime;
+    const durationSeconds = Math.round(durationMs / 10) / 100;
+
     return {
         uploaded,
         remaining,
+        attempted,
         timedOut,
+        durationMs,
+        durationSeconds,
         errors,
     };
 }
