@@ -511,12 +511,15 @@ function handleMediaSyncRequest(e) {
         const mediaErrors = Array.isArray(mediaStats.errors) ? mediaStats.errors : [];
         const fatalError = mediaStats.error ? String(mediaStats.error?.message || mediaStats.error) : null;
         const timedOut = Boolean(mediaStats.timedOut);
+        const rateLimited = Boolean(mediaStats.rateLimited);
 
         let syncStatus = "success";
         if (fatalError) {
             syncStatus = "error";
         } else if (timedOut || (mediaErrors.length > 0 && mediaUploaded > 0)) {
             syncStatus = "partial_success";
+        } else if (rateLimited && mediaUploaded === 0) {
+            syncStatus = "rate_limited";
         } else if (mediaErrors.length > 0 && mediaUploaded === 0) {
             syncStatus = "error";
         }
@@ -526,9 +529,11 @@ function handleMediaSyncRequest(e) {
 
         const message = fatalError
             ? `Media sync failed: ${fatalError}`
-            : (timedOut
-                ? `Synced ${mediaUploaded} images to Imgur in ${durationSeconds}s before safety timeout (${mediaRemaining} remaining, ${mediaErrors.length} failed).`
-                : `Synced ${mediaUploaded} images to Imgur in ${durationSeconds}s (${mediaRemaining} remaining, ${mediaErrors.length} failed).`);
+            : (rateLimited && mediaUploaded === 0
+                ? `Imgur is temporarily rate-limited or over capacity; synced 0 images in ${durationSeconds}s (${mediaRemaining} remaining).`
+                : (timedOut
+                    ? `Synced ${mediaUploaded} images to Imgur in ${durationSeconds}s before safety timeout (${mediaRemaining} remaining, ${mediaErrors.length} failed).`
+                    : `Synced ${mediaUploaded} images to Imgur in ${durationSeconds}s (${mediaRemaining} remaining, ${mediaErrors.length} failed).`));
 
         const syncLog = createSyncLogRecord({
             status: syncStatus,
@@ -548,6 +553,7 @@ function handleMediaSyncRequest(e) {
         return e.json(httpStatus, {
             ok: syncStatus !== "error",
             status: syncStatus,
+            rateLimited,
             message,
             mode: "imgur",
             triggeredBy,
@@ -568,6 +574,7 @@ function handleMediaSyncRequest(e) {
                 durationMs,
                 timeoutSeconds: effectiveTimeout,
                 timedOut,
+                rateLimited,
                 mediaLimit,
                 imagesAttempted: mediaAttempted,
                 imagesSynced: mediaUploaded,

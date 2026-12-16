@@ -196,12 +196,25 @@ function bytesToBase64(bytes) {
 }
 
 /**
+ * Determine whether an Imgur API response represents a transient rate-limit or capacity error.
+ * @param {number} statusCode
+ * @param {string} errMsg
+ * @returns {boolean}
+ */
+function isImgurRateLimitOrCapacityError(statusCode, errMsg = '') {
+    if (statusCode === 429 || statusCode === 503) {
+        return true;
+    }
+    return /over capacity|rate limit|too many requests/i.test(String(errMsg || ''));
+}
+
+/**
  * Upload an image URL directly to Imgur anonymously via Client-ID,
  * falling back to downloading the image bytes and uploading as base64 if URL fetch fails.
  * @param {string} imageUrl
  * @param {string} title
  * @param {string} clientId
- * @returns {{ ok: boolean, status: number, error?: string, link?: string }}
+ * @returns {{ ok: boolean, status: number, rateLimited?: boolean, error?: string, link?: string }}
  */
 function uploadImageUrlToImgur(imageUrl, title = '', clientId = '') {
     const resolvedClientId = (clientId || getImgurClientId() || '').trim();
@@ -269,10 +282,11 @@ function uploadImageUrlToImgur(imageUrl, title = '', clientId = '') {
         }
 
         const errMsg = json?.data?.error?.message || json?.data?.error || `Imgur upload failed (${res?.statusCode || 'network error'}).`;
-        if (res?.statusCode === 429) {
+        if (isImgurRateLimitOrCapacityError(res?.statusCode, errMsg)) {
             return {
                 ok: false,
-                status: 429,
+                status: res?.statusCode || 429,
+                rateLimited: true,
                 error: errMsg
             };
         }
@@ -304,10 +318,13 @@ function uploadImageUrlToImgur(imageUrl, title = '', clientId = '') {
                             size: b64Res.data.size || 0
                         };
                     }
+                    const b64Error = b64Res.error || errMsg;
+                    const b64Status = b64Res.status || res?.statusCode || 500;
                     return {
                         ok: false,
-                        status: b64Res.status || res?.statusCode || 500,
-                        error: b64Res.error || errMsg
+                        status: b64Status,
+                        rateLimited: isImgurRateLimitOrCapacityError(b64Status, b64Error),
+                        error: b64Error
                     };
                 }
             }
@@ -432,4 +449,5 @@ module.exports = {
     formatClimbMediaItem,
     uploadImageUrlToImgur,
     uploadBase64ToImgur,
+    isImgurRateLimitOrCapacityError,
 };

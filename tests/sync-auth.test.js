@@ -452,6 +452,7 @@ test('/api/sync skips media sync by default and /api/sync/media runs media-only 
         durationMs: mediaRes.jsonPayload.durationMs,
         timeoutSeconds: 55,
         timedOut: false,
+        rateLimited: false,
         mediaLimit: 12,
         imagesAttempted: 12,
         imagesSynced: 12,
@@ -671,6 +672,116 @@ test('failed syncs log into sync_logs and createSyncLogRecord handles non-serial
     } finally {
         globalThis.$app = prevApp;
         globalThis.Record = prevRecord;
+    }
+});
+
+test('/api/sync/media returns 200 rate_limited instead of 500 when Imgur is over capacity', () => {
+    const logged = [];
+    const { routes } = loadMainHooks('top-secret-123', {
+        syncPendingMediaToImgur: () => ({
+            uploaded: 0,
+            remaining: 1689,
+            attempted: 1,
+            timedOut: false,
+            rateLimited: true,
+            durationMs: 21,
+            durationSeconds: 0.02,
+            errors: ['rad6c48d2db42ab: Imgur is temporarily over capacity. Please try again later.'],
+        }),
+        createSyncLogRecord: (entry) => {
+            logged.push(entry);
+            return { id: 'sync_rate_1' };
+        },
+    });
+
+    const mediaRoute = routes.find((r) => r.method === 'GET' && r.routePath === '/api/sync/media');
+    assert.ok(mediaRoute);
+    const res = mediaRoute.handler(
+        makeEvent({
+            query: { token: 'top-secret-123', mediaLimit: '50' },
+        })
+    );
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.jsonPayload.ok, true);
+    assert.equal(res.jsonPayload.status, 'rate_limited');
+    assert.equal(res.jsonPayload.rateLimited, true);
+    assert.equal(res.jsonPayload.imagesSynced, 0);
+    assert.equal(res.jsonPayload.imagesRemaining, 1689);
+    assert.equal(res.jsonPayload.imagesFailed, 1);
+    assert.equal(res.jsonPayload.metrics.rateLimited, true);
+    assert.equal(logged.length, 1);
+    assert.equal(logged[0].status, 'rate_limited');
+});
+
+test('uploadImageUrlToImgur and syncPendingMediaToImgur flag over-capacity errors as rateLimited without fallback or touching records', () => {
+    const { uploadImageUrlToImgur } = require('../pb_hooks/pages/utils/media.js');
+    const { syncPendingMediaToImgur } = require('../pb_hooks/pages/utils/pocket.js');
+
+    const prevApp = globalThis.$app;
+    const prevHttp = globalThis.$http;
+    const prevDbx = globalThis.$dbx;
+    const prevArrayOf = globalThis.arrayOf;
+    const prevDynamicModel = globalThis.DynamicModel;
+    const prevEnv = process.env.IMGUR_CLIENT_ID;
+
+    process.env.IMGUR_CLIENT_ID = 'test_client_id';
+    const httpCalls = [];
+    const savedIds = [];
+
+    globalThis.$http = {
+        send: (opts) => {
+            httpCalls.push({ method: opts.method, url: opts.url });
+            return {
+                statusCode: 503,
+                json: {
+                    success: false,
+                    data: { error: 'Imgur is temporarily over capacity. Please try again later.' },
+                },
+            };
+        },
+    };
+    globalThis.DynamicModel = function DynamicModel(shape) { return Object.assign({}, shape); };
+    globalThis.arrayOf = (model) => [model];
+    globalThis.$dbx = { exp: (expr) => expr };
+    globalThis.$app = {
+        findRecordsByFilter: () => [
+            { id: 'rec_1', getString: (f) => (f === 'originalUrl' ? 'https://media.openbeta.io/1.jpg' : ''), set: () => {} },
+            { id: 'rec_2', getString: (f) => (f === 'originalUrl' ? 'https://media.openbeta.io/2.jpg' : ''), set: () => {} },
+        ],
+        save: (rec) => { savedIds.push(rec.id); },
+        db: () => ({
+            select: () => ({
+                from: () => ({
+                    where: () => ({
+                        all: (arr) => { arr[0].total = 2; },
+                    }),
+                }),
+            }),
+        }),
+    };
+
+    try {
+        const directRes = uploadImageUrlToImgur('https://media.openbeta.io/1.jpg', '', 'test_client_id');
+        assert.equal(directRes.ok, false);
+        assert.equal(directRes.rateLimited, true);
+        assert.equal(httpCalls.length, 1);
+
+        httpCalls.length = 0;
+        const batchRes = syncPendingMediaToImgur(50);
+        assert.equal(batchRes.rateLimited, true);
+        assert.equal(batchRes.attempted, 1);
+        assert.equal(batchRes.uploaded, 0);
+        assert.equal(batchRes.errors.length, 1);
+        assert.deepEqual(savedIds, []);
+        assert.equal(httpCalls.length, 1);
+    } finally {
+        globalThis.$app = prevApp;
+        globalThis.$http = prevHttp;
+        globalThis.$dbx = prevDbx;
+        globalThis.arrayOf = prevArrayOf;
+        globalThis.DynamicModel = prevDynamicModel;
+        if (prevEnv === undefined) delete process.env.IMGUR_CLIENT_ID;
+        else process.env.IMGUR_CLIENT_ID = prevEnv;
     }
 });
 

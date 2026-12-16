@@ -2293,6 +2293,7 @@ function syncPendingMediaToImgur(limit = 10, options = {}) {
     let uploaded = 0;
     let attempted = 0;
     let timedOut = false;
+    let rateLimited = false;
     const errors = [];
 
     for (let i = 0; i < records.length; i++) {
@@ -2324,8 +2325,9 @@ function syncPendingMediaToImgur(limit = 10, options = {}) {
             uploaded++;
         } else {
             errors.push(`${rec.id}: ${res.error || "upload failed"}`);
-            if (res.status === 429) {
-                // Rate limited, stop remaining in this batch without pushing record to back
+            if (res.rateLimited || res.status === 429 || res.status === 503) {
+                // Rate limited / over capacity: stop remaining in this batch without pushing record to back
+                rateLimited = true;
                 break;
             }
             // Touch updated timestamp so non-rate-limit failures move behind unattempted records
@@ -2362,6 +2364,7 @@ function syncPendingMediaToImgur(limit = 10, options = {}) {
         remaining,
         attempted,
         timedOut,
+        rateLimited,
         durationMs,
         durationSeconds,
         errors,
