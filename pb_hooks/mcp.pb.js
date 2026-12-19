@@ -120,8 +120,7 @@ const handleMcpPost = (e) => {
 
 const handleMcpGet = (e) => e.json(405, { message: "Method Not Allowed. Use POST for MCP JSON-RPC 2.0 requests." });
 
-routerAdd("POST", "/mcp", handleMcpPost, $apis.requireSuperuserAuth());
-routerAdd("GET", "/mcp", handleMcpGet);
+// Note: PocketOne (0.43+) registers /mcp natively; expose custom pbjsmcp on /api/mcp to avoid route conflicts.
 routerAdd("POST", "/api/mcp", handleMcpPost, $apis.requireSuperuserAuth());
 routerAdd("GET", "/api/mcp", handleMcpGet);
 

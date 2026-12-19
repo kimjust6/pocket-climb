@@ -9,20 +9,9 @@ module.exports = function (api) {
                 },
             },
             'pocketpages-plugin-ejs',
-            {
-                name: 'status-responder',
-                fn: () => ({
-                    name: 'status-responder',
-                    onResponse: ({ content, api }) => {
-                        if (api.response && typeof api.response.header === 'function' && api.response.header('Location')) {
-                            return true;
-                        }
-                        const status = api.status || api.data?.status || 200;
-                        api.response.html(status, content);
-                        return true;
-                    },
-                }),
-            },
+            typeof __hooks !== 'undefined'
+                ? $filepath.join(__hooks, 'pages/utils/status-responder.js')
+                : require('path').join(__dirname, 'utils/status-responder.js'),
         ],
         debug: typeof process !== 'undefined' && process.env?.POCKETPAGES_DEBUG === 'true',
     }

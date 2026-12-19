@@ -12,7 +12,8 @@ const skipMigrate = args.includes('--skip-migrate') || args.includes('--skip-db'
 const dryRun = args.includes('--dry-run')
 const verbose = args.includes('--verbose') || args.includes('-v')
 const filteredArgs = args.filter((a) => !a.startsWith('-'))
-const instanceName = filteredArgs[0] || process.env.PHIO_INSTANCE || 'my-blog'
+const remoteArg = filteredArgs[0] || process.env.POCKETHOST_REMOTE || ''
+const instanceName = remoteArg || 'default'
 
 const INSTANCE_URLS = {
     'my-blog': process.env.PB_PROD_URL || 'https://wiki-bloc.jkim.win',
@@ -20,8 +21,9 @@ const INSTANCE_URLS = {
 
 const targetUrl =
     process.env.PB_TARGET_URL ||
-    INSTANCE_URLS[instanceName] ||
-    `https://${instanceName}.pockethost.io`
+    (remoteArg.startsWith('http://') || remoteArg.startsWith('https://')
+        ? remoteArg
+        : INSTANCE_URLS[remoteArg] || process.env.PB_PROD_URL || 'https://wiki-bloc.jkim.win')
 
 const username = process.env.PB_TYPEGEN_USERNAME || process.env.PB_TYPEGEN_EMAIL
 const password = process.env.PB_TYPEGEN_PASSWORD
@@ -237,7 +239,7 @@ async function run() {
     console.log('='.repeat(60))
 
     // Step 1: Build minified CSS
-    console.log('\n[1/4] Building minified Tailwind CSS...')
+    console.log('\n[1/3] Building minified Tailwind CSS...')
     if (dryRun) {
         console.log('  [Dry Run] Would execute: npm run build')
     } else {
@@ -253,9 +255,9 @@ async function run() {
 
     // Step 2: Database Schema Migration / Sync
     if (skipMigrate) {
-        console.log('\n[2/4] Skipping database migration (--skip-migrate passed)')
+        console.log('\n[2/3] Skipping database migration (--skip-migrate passed)')
     } else {
-        console.log(`\n[2/4] Checking and updating database schema on ${targetUrl}...`)
+        console.log(`\n[2/3] Checking and updating database schema on ${targetUrl}...`)
         try {
             if (!username || !password) {
                 console.warn(
@@ -279,55 +281,39 @@ async function run() {
         }
     }
 
-    // Step 3: Bundle & package production files + node_modules
-    console.log('\n[3/4] Bundling and packaging production files & node_modules...')
-    const projectRoot = process.cwd()
-    const stagingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pocket-climb-push-'))
-
-    try {
-        const { totalStats, nodeModulesStats, minifiedFiles } = createProductionBundle(projectRoot, stagingDir)
-        console.log(
-            `  Minified ${minifiedFiles} JS/CSS file(s). Staged ${totalStats.files} files (${formatMB(totalStats.bytes)}) total, including ${nodeModulesStats.files} production node_modules files (${formatMB(nodeModulesStats.bytes)}).`
-        )
-
-        // Step 4: Deploy bundle & delete stale files/node_modules in prod
-        console.log(
-            `\n[4/4] Deploying production bundle and pruning stale files/node_modules on PocketHost (${instanceName})...`
-        )
-        if (dryRun) {
-            console.log(`  [Dry Run] Would sync ${stagingDir} -> ${instanceName}/ via SFTP`)
-            console.log(
-                '  [Dry Run] Would delete any stale files and stale node_modules in prod.'
-            )
-            console.log('\n' + '='.repeat(60))
-            console.log(`[Dry Run] Push simulated successfully for ${targetUrl}`)
-            console.log('='.repeat(60))
-            return
-        }
-
-        const tsxBin = path.join(projectRoot, 'node_modules', '.bin', 'tsx')
-        const syncScript = path.join(projectRoot, 'scripts', 'phio-sync.ts')
-        const syncArgs = [syncScript, '--instance', instanceName, '--staging', stagingDir]
-        if (verbose) {
-            syncArgs.push('--verbose')
-        }
-
-        const deployResult = spawnSync(tsxBin, syncArgs, {
-            stdio: 'inherit',
-            shell: process.platform === 'win32',
-        })
-
-        if (deployResult.status !== 0) {
-            console.error(`\n[ERROR] Deployment failed with exit code ${deployResult.status}`)
-            process.exit(deployResult.status || 1)
-        }
-
-        console.log('\n' + '='.repeat(60))
-        console.log(`Push complete! Database, app, and production node_modules are synced at ${targetUrl}`)
-        console.log('='.repeat(60))
-    } finally {
-        fs.rmSync(stagingDir, { recursive: true, force: true })
+    // Step 3: Deploy code & production node_modules via PocketHost CLI (HTTPS)
+    console.log(
+        `\n[3/3] Deploying to PocketHost (${instanceName}) via pockethost deploy...`
+    )
+    const deployArgs = ['deploy']
+    if (remoteArg) {
+        deployArgs.push(remoteArg)
     }
+    deployArgs.push('-e', 'pb_migrations/*.db*', '--restart')
+    if (verbose) {
+        deployArgs.push('--verbose')
+    }
+    if (dryRun) {
+        deployArgs.push('--dry-run')
+    }
+
+    const deployResult = spawnSync('pockethost', deployArgs, {
+        stdio: 'inherit',
+        shell: process.platform === 'win32',
+    })
+
+    if (deployResult.status !== 0) {
+        console.error(`\n[ERROR] Deployment failed with exit code ${deployResult.status}`)
+        process.exit(deployResult.status || 1)
+    }
+
+    console.log('\n' + '='.repeat(60))
+    console.log(
+        dryRun
+            ? `[Dry Run] Push simulated successfully for ${targetUrl}`
+            : `Push complete! Database and app deployed to ${targetUrl}`
+    )
+    console.log('='.repeat(60))
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
